@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace News.Library
 {
@@ -108,22 +109,88 @@ namespace News.Library
                 return CloudBlobContainer;
             }
 
-            CloudStorageAccount storageAccount;
-            if (!CloudStorageAccount.TryParse(storageConnectionString, out storageAccount))
+            var container = await CreateBlobContainerAsync(storageConnectionString);
+            CloudBlobContainer = container;
+            return container;
+        }
+
+        internal static async Task<CloudBlobContainer> CreateBlobContainerAsync(string storageConfiguration)
+        {
+            var container = ParseBlobContainer(storageConfiguration, out var isContainerSas);
+            if (!isContainerSas)
             {
-                throw new Exception($"Error parsing the blob storage connection string. Connection string: '{storageConnectionString}'. " +
-                    "Please ensure you have a valid Azure Storage connection string configured in your appsettings.secrets.json file.");
+                await ExecuteBlobOperationAsync(() => container.CreateIfNotExistsAsync());
             }
+            return container;
+        }
 
-            // Create the CloudBlobClient that represents the 
-            // Blob storage endpoint for the storage account.
-            CloudBlobClient cloudBlobClient = storageAccount.CreateCloudBlobClient();
+        private static async Task ExecuteBlobOperationAsync(Func<Task> operation)
+        {
+            try
+            {
+                await operation();
+            }
+            catch (StorageException e)
+            {
+                throw SafeStorageException(e);
+            }
+        }
 
-            // Create a container called 'data' 
-            CloudBlobContainer = cloudBlobClient.GetContainerReference("data");
-            await CloudBlobContainer.CreateIfNotExistsAsync();
+        private static List<IListBlobItem> ListBlobs(CloudBlobContainer container, string prefix)
+        {
+            try
+            {
+                return container.ListBlobs(prefix: prefix).ToList();
+            }
+            catch (StorageException e)
+            {
+                throw SafeStorageException(e);
+            }
+        }
 
-            return CloudBlobContainer;
+        internal static Exception SafeStorageException(StorageException error)
+        {
+            return new InvalidOperationException($"Azure Blob Storage request failed (HTTP status {error.RequestInformation?.HttpStatusCode ?? 0}).");
+        }
+
+        internal static CloudBlobContainer ParseBlobContainer(string storageConfiguration, out bool isContainerSas)
+        {
+            isContainerSas = false;
+            try
+            {
+                if (Uri.TryCreate(storageConfiguration, UriKind.Absolute, out var uri) &&
+                    (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp))
+                {
+                    var query = uri.Query.TrimStart('?').Split('&')
+                        .Select(part => part.Split(new[] { '=' }, 2))
+                        .Where(part => part.Length == 2)
+                        .Select(part => new[] { Uri.UnescapeDataString(part[0]), Uri.UnescapeDataString(part[1]) })
+                        .ToArray();
+                    var resources = query.Where(part => part[0] == "sr").Select(part => part[1]).ToArray();
+                    var signatures = query.Where(part => part[0] == "sig").Select(part => part[1]).ToArray();
+                    var path = uri.AbsolutePath.Trim('/');
+                    if (uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 ||
+                        !Regex.IsMatch(path, @"^[a-z0-9](?:[a-z0-9]|-(?!-)){1,61}[a-z0-9]$") ||
+                        resources.Length != 1 || resources[0] != "c" ||
+                        signatures.Length != 1 || string.IsNullOrWhiteSpace(signatures[0]))
+                    {
+                        throw new FormatException();
+                    }
+
+                    var container = new CloudBlobContainer(uri);
+                    isContainerSas = true;
+                    return container;
+                }
+
+                if (CloudStorageAccount.TryParse(storageConfiguration, out var account))
+                {
+                    return account.CreateCloudBlobClient().GetContainerReference("data");
+                }
+            }
+            catch (FormatException) { }
+            catch (ArgumentException) { }
+
+            throw new ConfigurationException("Invalid blob storage configuration. Provide an Azure Storage connection string or an HTTPS container SAS URL.");
         }
 
         private static async Task UploadFileAsync(string filePath)
@@ -144,7 +211,7 @@ namespace News.Library
             // Get a reference to the blob address, then upload the file to the blob.
             // Use the value of localFileName for the blob name.
             CloudBlockBlob cloudBlockBlob = CloudBlobContainer.GetBlockBlobReference(localFileName);
-            await cloudBlockBlob.UploadFromFileAsync(filePath);
+            await ExecuteBlobOperationAsync(() => cloudBlockBlob.UploadFromFileAsync(filePath));
         }
 
         private static async Task DownloadFileAsync(string filePath)
@@ -166,7 +233,7 @@ namespace News.Library
             // Use the value of localFileName for the blob name.
             CloudBlockBlob cloudBlockBlob = CloudBlobContainer.GetBlockBlobReference(localFileName);
             // load the attributes
-            await cloudBlockBlob.FetchAttributesAsync().ConfigureAwait(false);
+            await ExecuteBlobOperationAsync(() => cloudBlockBlob.FetchAttributesAsync()).ConfigureAwait(false);
 
             var cloudLastModified = cloudBlockBlob.Properties.LastModified;
 
@@ -178,7 +245,7 @@ namespace News.Library
                 {
                     File.Delete(filePath);
                 }
-                await cloudBlockBlob.DownloadToFileAsync(filePath, FileMode.OpenOrCreate);
+                await ExecuteBlobOperationAsync(() => cloudBlockBlob.DownloadToFileAsync(filePath, FileMode.OpenOrCreate));
             }
         }
 
@@ -194,7 +261,7 @@ namespace News.Library
             var connectionString = GetConnectionString();
             await GetBlobClientAsync(connectionString);
 
-            var list = CloudBlobContainer.ListBlobs(prefix: startsWith);
+            var list = ListBlobs(CloudBlobContainer, startsWith);
 
             var allItems = new List<T>();
             foreach (var item in list)
@@ -230,7 +297,7 @@ namespace News.Library
             var connectionString = GetConnectionString();
             await GetBlobClientAsync(connectionString);
 
-            var list = CloudBlobContainer.ListBlobs(prefix: startsWith);
+            var list = ListBlobs(CloudBlobContainer, startsWith);
 
             var allItems = new List<ActionFile>();
             foreach (var item in list)
