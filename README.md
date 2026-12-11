@@ -22,6 +22,9 @@ The posting to social media part has been disabled, as Twitter is no longer a sa
 
 Posting for the GitHub Actions news goes to https://devops-actions.github.io/github-actions-marketplace-news, which can be followed through an RSS feed. The source repository for that blog is here: https://github.com/devops-actions/github-actions-marketplace-news
 
+### Blob storage credentials
+Set `BlobStorageConnectionString` locally or the `BLOB_CONNECTION_STRING` Actions secret to either an Azure Storage connection string or the full HTTPS container SAS URL used by `BLOB_SAS_TOKEN` in actions-marketplace-checks. Keep either value secret. A container SAS URL must point to the existing destination container and have read, create, write, and list permissions. It is used as-is and does not create the container; blob-scoped SAS URLs and bare SAS tokens are not supported. Connection strings retain their existing behavior of creating and using the `data` container.
+
 ### News publishing credentials
 The `PostNews` job reads the repository Actions secret [`PAT`](https://github.com/rajbos/github-azure-devops-marketplace-extension-news/settings/secrets/actions/PAT) through the `NEWS_PUBLISH_TOKEN` environment variable. It must have Contents read/write access to `devops-actions/github-actions-marketplace-news`; a fine-grained token must select that repository and receive any required organization approval. Classic tokens need the appropriate repository scope and any required SSO authorization. The source workflow's `GITHUB_TOKEN` cannot grant write access to this separate repository; it is used only for release, commit, and README API reads.
 
