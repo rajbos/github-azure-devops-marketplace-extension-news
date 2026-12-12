@@ -32,7 +32,7 @@ namespace News.Library
         private static string _BlobStorageConnectionString;
 
         /// <summary>
-        /// Must be a connection string, not a SAS token!
+        /// An Azure Storage connection string or a full HTTPS container SAS URL.
         /// </summary>
         public static string BlobStorageConnectionString
         {
@@ -136,7 +136,7 @@ namespace News.Library
                 var runningInCi = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CI"));
                 if (runningInCi)
                 {
-                    throw new ConfigurationException($"Error loading value for {nameof(BlobStorageConnectionString)}. Please set a valid Azure Storage connection string.");
+                    throw new ConfigurationException($"Error loading value for {nameof(BlobStorageConnectionString)}. Please set an Azure Storage connection string or container SAS URL.");
                 }
 
                 Log.Message("Blob storage connection string not configured. Azure upload is disabled for this run.");

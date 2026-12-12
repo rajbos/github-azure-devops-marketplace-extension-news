@@ -34,7 +34,7 @@ jobs:
         github.event.workflow_run.head_repository.full_name == github.repository))
     steps:
     - name: Harden Runner
-      uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+      uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
       with:
         disable-sudo: true
         egress-policy: block
@@ -84,7 +84,7 @@ jobs:
 
     - name: Setup .NET
       if: steps.check_nu1004.outputs.has_nu1004 == 'true'
-      uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
       with:
         dotnet-version: 8.0.x
 
@@ -115,7 +115,7 @@ jobs:
 
     - name: Create Pull Request
       if: steps.check_nu1004.outputs.has_nu1004 == 'true' && steps.check_changes.outputs.changes == 'true'
-      uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+      uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
       with:
         token: ${{ secrets.GITHUB_TOKEN }}
         commit-message: |
