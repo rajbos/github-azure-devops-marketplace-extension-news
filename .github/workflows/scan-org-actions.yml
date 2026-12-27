@@ -86,7 +86,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v3.5.3
 
       - name: Load available actions for ${{ matrix.organization }}
-        uses: devops-actions/load-available-actions@d52c1eddcfbb3a1971dcdbf9eb7dff7dde22cab2 # v3.1.1
+        uses: devops-actions/load-available-actions@980041ee734f9c0968210044dec1c3a1fe3481ee # v4.0.0
         id: load-actions
         with:
           PAT: ${{ secrets.GITHUB_TOKEN }}
