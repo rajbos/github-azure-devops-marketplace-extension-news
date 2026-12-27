@@ -35,7 +35,11 @@ jobs:
     # effect for the whole job instead of being loosened just to work around a flaky
     # `playwright install --with-deps` on the bare ubuntu-latest image.
     container:
-      image: mcr.microsoft.com/playwright/dotnet:v1.61.0-noble
+      image: mcr.microsoft.com/playwright/dotnet:v1.66.0-noble
+    env:
+      # The image only ships the .NET 10 runtime, while the projects target net8.0. Images up to
+      # v1.61.0 set this themselves; v1.66.0 no longer does, so the tests could not start.
+      DOTNET_ROLL_FORWARD: Major
     steps:
     # setup the environment:
     - name: Harden Runner
