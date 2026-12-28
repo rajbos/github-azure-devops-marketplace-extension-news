@@ -10,7 +10,7 @@
             "request": "launch",
             "preLaunchTask": "build",
             // If you have changed target frameworks, make sure to update the program path.
-            "program": "${workspaceFolder}/AzDoExtensionNews/AzDoExtensionNews/bin/Debug/net8.0/AzDoExtensionNews.dll",
+            "program": "${workspaceFolder}/AzDoExtensionNews/AzDoExtensionNews/bin/Debug/net10.0/AzDoExtensionNews.dll",
             "args": [],
             "cwd": "${workspaceFolder}/AzDoExtensionNews/AzDoExtensionNews",
             // For more information about the 'console' field, see https://aka.ms/VSCode-CS-LaunchJson-Console
@@ -23,7 +23,7 @@
             "request": "launch",
             "preLaunchTask": "build",
             // If you have changed target frameworks, make sure to update the program path.
-            "program": "${workspaceFolder}/AzDoExtensionNews/GitHubActionsNews/bin/Debug/net8.0/GitHubActionsNews.dll",
+            "program": "${workspaceFolder}/AzDoExtensionNews/GitHubActionsNews/bin/Debug/net10.0/GitHubActionsNews.dll",
             "args": [
                 "verify"
             ],
@@ -38,7 +38,7 @@
             "request": "launch",
             "preLaunchTask": "build",
             // If you have changed target frameworks, make sure to update the program path.
-            "program": "${workspaceFolder}/AzDoExtensionNews/GitHubActionsNews/bin/Debug/net8.0/GitHubActionsNews.dll",
+            "program": "${workspaceFolder}/AzDoExtensionNews/GitHubActionsNews/bin/Debug/net10.0/GitHubActionsNews.dll",
             "args": [
                 "my"
             ],
