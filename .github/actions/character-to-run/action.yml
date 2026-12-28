@@ -34,7 +34,7 @@ runs:
     - name: Setup .NET
       uses: actions/setup-dotnet@d4c94342e560b34958eacfc5d055d21461ed1c5d # v5.0.0
       with:
-        dotnet-version: 8.x
+        dotnet-version: 10.x
 
     # these are needed to be able to run playwright, as it will not work with just artifact from the build job
     - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v3.5.3
@@ -53,7 +53,7 @@ runs:
     - name: App Settings Variable Substitution
       uses: rajbos-actions/variable-substitution@ae7b1f3676ae374dc70282e6b9650bc50b611222 # v1.2
       with:
-        files: 'repo/AzDoExtensionNews/GitHubActionsNews/bin/Release/net8.0/appsettings.json'
+        files: 'repo/AzDoExtensionNews/GitHubActionsNews/bin/Release/net10.0/appsettings.json'
       env:
         TwitterConsumerAPIKey: ${{ inputs.TwitterConsumerAPIKey }}
         TwitterConsumerAPISecretKey: ${{ inputs.TwitterConsumerAPISecretKey }}
@@ -66,7 +66,7 @@ runs:
       shell: pwsh
       run: |
         $ErrorActionPreference = 'Stop'
-        $script = Join-Path $env:GITHUB_WORKSPACE 'repo/AzDoExtensionNews/GitHubActionsNews/bin/Release/net8.0/playwright.ps1'
+        $script = Join-Path $env:GITHUB_WORKSPACE 'repo/AzDoExtensionNews/GitHubActionsNews/bin/Release/net10.0/playwright.ps1'
         if (-not (Test-Path $script)) {
           throw "Playwright script not found at $script"
         }
@@ -76,7 +76,7 @@ runs:
       shell: pwsh
       run: |
         Write-Host "::group::Run the GitHubActionsNews application"
-        cd repo/AzDoExtensionNews/GitHubActionsNews/bin/Release/net8.0
+        cd repo/AzDoExtensionNews/GitHubActionsNews/bin/Release/net10.0
         dotnet GitHubActionsNews.dll ${{ inputs.characters }}
         Write-Host "::endgroup::"
 

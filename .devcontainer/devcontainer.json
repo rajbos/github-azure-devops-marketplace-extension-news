@@ -4,7 +4,7 @@
 	// Same image the CI build runs in (.github/workflows/ci-build.yml). It ships the .NET 10 SDK + runtime,
 	// PowerShell, and the Playwright browsers + OS dependencies matching the Microsoft.Playwright
 	// version in Directory.Packages.props. Bump this tag together with that package version.
-	"image": "mcr.microsoft.com/playwright/dotnet:v1.66.0-noble",
+	"image": "mcr.microsoft.com/playwright/dotnet:v1.66.1-noble",
 
 	"features": {
 		"ghcr.io/devcontainers/features/github-cli:1": {}
@@ -13,8 +13,6 @@
 	"containerEnv": {
 		// No display in the container: always launch Playwright headless.
 		"PLAYWRIGHT_HEADLESS": "true",
-		// The projects target net8.0; let them run on the newer runtime in the image.
-		"DOTNET_ROLL_FORWARD": "Major",
 		"DOTNET_CLI_TELEMETRY_OPTOUT": "1",
 		"DOTNET_NOLOGO": "1"
 	},
