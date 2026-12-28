@@ -11,6 +11,15 @@ namespace GitHubActionsNews
         private const string FullOverview = "Actions-Full-Overview";
         private const string UpdatedOverview = "Actions-Updated-Overview";
 
+        // The PostNews job creates a blog post per reported action, which takes up to 1.5 minutes each (GitHub API calls
+        // and an Ollama summary). 100 posts stay well within the 6-hour job limit and the 8 hours between the runs,
+        // while being more than the roughly 60 changes that a regular run finds, so that deferred changes get reported.
+        internal const int MaxNotificationsPerRun = 100;
+
+        internal sealed record ActionChange(GitHubAction Current, GitHubAction Previous);
+
+        internal sealed record ConsolidationResult(List<ActionChange> Reported, List<GitHubAction> Baseline, int DeferredCount);
+
         public static async Task Run(Twitter twitter)
         {
             Log.Message($"Consolidating all current state");
@@ -20,77 +29,84 @@ namespace GitHubActionsNews
             // download previous overview
             var allActions = await Storage.DownloadAllFilesThatStartWith<GitHubAction>(FullOverview);
 
-            var tweetsSend = 0;
-            var actionsNotifications = new List<GitHubAction>();
-            if (allActions?.Count > 0)
+            var result = DetermineChanges(updatedActions, allActions, MaxNotificationsPerRun);
+            foreach (var change in result.Reported)
             {
-                // check for changes
-                foreach (var action in updatedActions)
-                {
-                    if (tweetsSend > 25)
-                    {
-                        // to many tweets to send, stop sending any more to prevent ratelimiting issues
-                        break;
-                    }
-
-                    if (action.Url == "https://github.com/marketplace/actions/version-forget-me-not")
-                    {
-                        _ = true;
-                    }
-
-                    var previousVersions = allActions.Where(item => item.Url == action.Url)
-                                                     .OrderByDescending(item => item.Updated);
-
-                    var previousVersion = previousVersions.FirstOrDefault();
-                    var tweetText = "";
-                    if (previousVersion == null)
-                    {
-                        Console.WriteLine($"No previous version found for [{action.Url}], skipping...");
-                        // tweet new action                        
-                        tweetText = $"A new GitHub Action has been added to the marketplace!" + Environment.NewLine + Environment.NewLine + $"Check out '{action.Title}' from {action.Publisher}. {action.Url}";
-                    }
-                    else
-                    {
-                        Console.WriteLine($"Previous version [{action.Version}] found for [{action.Url}], comparing with [{previousVersion.Version}]");
-                        if (!string.IsNullOrWhiteSpace(action.Version) && !action.Version.Equals(previousVersion.Version, StringComparison.InvariantCultureIgnoreCase))
-                        {
-                            // only tweet when nothing went wrong with loading the version text from either the current version or the new one
-                            if (action.Version.IndexOf(Constants.ErrorText) == -1 && (previousVersion.Version == null || previousVersion.Version.IndexOf(Constants.ErrorText) == -1))
-                            {
-                                // tweet changes
-                                tweetText = $"GitHub Action '{action.Title}' from {action.Publisher} has been updated to version {action.Version}. {action.Url}";
-                            }
-                        }
-                    }
-
-                    // only tweet when necessary
-                    // and only when there is nothing wrong with the version
-                    if (!string.IsNullOrWhiteSpace(tweetText) && tweetText.IndexOf(Constants.ErrorText) == -1)
-                    {
-                        // send the tweet
-                        twitter.SendTweet(tweetText, "", previousVersion == null ? null : $"Old version: [{previousVersion?.Version}]");
-                        tweetsSend++;
-
-                        actionsNotifications.Add(action);
-                    }
-                }
-
-                Log.Message($"Send {tweetsSend} tweets out in this run");
+                twitter.SendTweet(GetTweetText(change), "", change.Previous == null ? null : $"Old version: [{change.Previous.Version}]");
             }
+
+            Log.Message($"Reporting [{result.Reported.Count}] new or updated actions in this run, deferred [{result.DeferredCount}] to the next run");
 
             if (updatedActions.Count > 0)
             {
-                var test = updatedActions.Where(item => item.Url == "https://github.com/marketplace/actions/version-forget-me-not");
-
                 // store the updated actions as an extra file
-                Storage.SaveJson<GitHubAction>(actionsNotifications, UpdatedOverview);
-                // store current set as overview
-                Storage.SaveJson<GitHubAction>(updatedActions, FullOverview);
+                Storage.SaveJson<GitHubAction>(result.Reported.Select(change => change.Current).ToList(), UpdatedOverview);
+                // store current set as overview, without the changes that still have to be reported
+                Storage.SaveJson<GitHubAction>(result.Baseline, FullOverview);
             }
             else
             {
                 Log.Message($"No new actions found, nothing to store");
             }
+        }
+
+        /// <summary>
+        /// Compares the current actions with the previous baseline. At most <paramref name="maxNotifications"/> changes are
+        /// reported, oldest first. The other changes keep their previous state in the new baseline (or stay out of it when
+        /// the action is new), so that the next run detects them again.
+        /// </summary>
+        internal static ConsolidationResult DetermineChanges(List<GitHubAction> currentActions, List<GitHubAction> previousActions, int maxNotifications)
+        {
+            if (previousActions == null || previousActions.Count == 0)
+            {
+                // nothing to compare with: start with the current set as the baseline
+                return new ConsolidationResult(new List<ActionChange>(), currentActions, 0);
+            }
+
+            var previousByUrl = previousActions.ToLookup(item => item.Url);
+            var changes = currentActions
+                .Select(action => new ActionChange(action, previousByUrl[action.Url].OrderByDescending(item => item.Updated).FirstOrDefault()))
+                .Where(ShouldReport)
+                .OrderBy(change => change.Current.Updated)
+                .ToList();
+
+            var reported = changes.Take(maxNotifications).ToList();
+            var deferred = changes.Skip(maxNotifications).ToDictionary(change => change.Current, change => change.Previous);
+
+            var baseline = currentActions
+                .Select(action => deferred.TryGetValue(action, out var previous) ? previous : action)
+                .Where(action => action != null)
+                .ToList();
+
+            return new ConsolidationResult(reported, baseline, deferred.Count);
+        }
+
+        private static bool ShouldReport(ActionChange change)
+        {
+            var (current, previous) = change;
+            if (previous != null)
+            {
+                if (string.IsNullOrWhiteSpace(current.Version) || current.Version.Equals(previous.Version, StringComparison.InvariantCultureIgnoreCase))
+                {
+                    return false;
+                }
+
+                // only report when nothing went wrong with loading the version text of either the current or the previous version
+                if (current.Version.Contains(Constants.ErrorText) || previous.Version?.Contains(Constants.ErrorText) == true)
+                {
+                    return false;
+                }
+            }
+
+            return !GetTweetText(change).Contains(Constants.ErrorText);
+        }
+
+        private static string GetTweetText(ActionChange change)
+        {
+            var action = change.Current;
+            return change.Previous == null
+                ? $"A new GitHub Action has been added to the marketplace!" + Environment.NewLine + Environment.NewLine + $"Check out '{action.Title}' from {action.Publisher}. {action.Url}"
+                : $"GitHub Action '{action.Title}' from {action.Publisher} has been updated to version {action.Version}. {action.Url}";
         }
 
         private static async Task<IEnumerable<GitHubAction>> DownloadAllActionsFiles()
