@@ -2,6 +2,7 @@ using GitHubActionsNews;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Threading;
@@ -144,6 +145,116 @@ namespace GitHubActionsNews.Tests
             Assert.IsFalse(second.Success);
             Assert.IsTrue(second.RateLimited);
             Assert.AreEqual(1, handler.RequestedUrls.Count, "No further HTTP calls should be made once the remaining quota is below the safety threshold");
+        }
+
+        [TestMethod]
+        public async Task GetLatestVersionAsync_CallsApiAgain_AfterTheRateLimitReset()
+        {
+            var handler = new FakeHttpMessageHandler();
+            var low = JsonResponse(HttpStatusCode.OK, "{\"tag_name\":\"v1.0.0\"}", rateLimitRemaining: 10);
+            low.Headers.Add("X-RateLimit-Reset", DateTimeOffset.UtcNow.AddSeconds(-1).ToUnixTimeSeconds().ToString());
+            handler.Enqueue("/releases/latest", low);
+            handler.Enqueue("/releases/latest", JsonResponse(HttpStatusCode.OK, "{\"tag_name\":\"v2.0.0\"}"));
+            var client = new GitHubReleaseApiClient(new HttpClient(handler), "token");
+
+            await client.GetLatestVersionAsync("https://github.com/owner/repo");
+            var second = await client.GetLatestVersionAsync("https://github.com/owner/repo2");
+
+            Assert.IsTrue(second.Success);
+            Assert.AreEqual("v2.0.0", second.Version);
+        }
+
+        [TestMethod]
+        public async Task Prefetch_ServesReleasesTagsAndMissingRepos_WithoutFurtherCalls()
+        {
+            var handler = new FakeHttpMessageHandler();
+            handler.Enqueue("/graphql", JsonResponse(HttpStatusCode.OK, "{\"data\":{\"r0\":{\"latestRelease\":{\"tagName\":\"v3\"}},\"r1\":{\"latestRelease\":null},\"r2\":null},\"errors\":[{\"type\":\"NOT_FOUND\",\"path\":[\"r2\"]}]}"));
+            handler.Enqueue("/graphql", JsonResponse(HttpStatusCode.OK, "{\"data\":{\"r0\":{\"refs\":{\"nodes\":[{\"name\":\"v0.9\"}]}}}}"));
+            var client = new GitHubReleaseApiClient(new HttpClient(handler), "token");
+
+            await client.PrefetchLatestVersionsAsync(new[] { "https://github.com/a/release", "https://github.com/A/Release/", "https://github.com/a/tag", "https://github.com/a/gone", null, "" });
+
+            Assert.AreEqual("v3", (await client.GetLatestVersionAsync("https://github.com/a/release")).Version);
+            Assert.AreEqual("v0.9", (await client.GetLatestVersionAsync("https://github.com/A/tag")).Version);
+            var gone = await client.GetLatestVersionAsync("https://github.com/a/gone");
+            Assert.IsFalse(gone.Success);
+            Assert.IsFalse(gone.RateLimited);
+            Assert.AreEqual(2, handler.RequestedUrls.Count);
+        }
+
+        [TestMethod]
+        public async Task Prefetch_LeavesUnresolvedRepos_ToTheRegularLookup()
+        {
+            var handler = new FakeHttpMessageHandler();
+            handler.Enqueue("/graphql", JsonResponse(HttpStatusCode.OK, "{\"data\":{\"r0\":null},\"errors\":[{\"message\":\"Something went wrong\"}]}"));
+            handler.Enqueue("/releases/latest", JsonResponse(HttpStatusCode.OK, "{\"tag_name\":\"v1\"}"));
+            var client = new GitHubReleaseApiClient(new HttpClient(handler), "token");
+
+            await client.PrefetchLatestVersionsAsync(new[] { "https://github.com/a/b" });
+
+            Assert.AreEqual("v1", (await client.GetLatestVersionAsync("https://github.com/a/b")).Version);
+        }
+
+        [TestMethod]
+        public async Task Prefetch_WaitsForTheRateLimit_AndRetriesTheBatch()
+        {
+            var handler = new FakeHttpMessageHandler();
+            var limited = JsonResponse(HttpStatusCode.OK, "{\"errors\":[{\"type\":\"RATE_LIMITED\"}]}", rateLimitRemaining: 0);
+            limited.Headers.Add("X-RateLimit-Reset", DateTimeOffset.UtcNow.AddMinutes(20).ToUnixTimeSeconds().ToString());
+            handler.Enqueue("/graphql", limited);
+            handler.Enqueue("/graphql", JsonResponse(HttpStatusCode.OK, "{\"data\":{\"r0\":{\"latestRelease\":{\"tagName\":\"v3\"}}}}"));
+            var waits = new List<TimeSpan>();
+            var client = new GitHubReleaseApiClient(new HttpClient(handler), "token", wait => { waits.Add(wait); return Task.CompletedTask; });
+
+            await client.PrefetchLatestVersionsAsync(new[] { "https://github.com/a/b" });
+
+            Assert.AreEqual(1, waits.Count);
+            Assert.IsTrue(waits[0] > TimeSpan.FromMinutes(19) && waits[0] < TimeSpan.FromMinutes(21));
+            Assert.AreEqual("v3", (await client.GetLatestVersionAsync("https://github.com/a/b")).Version);
+        }
+
+        [TestMethod]
+        public async Task Prefetch_StopsWaiting_WhenTheRateLimitKeepsFailing()
+        {
+            var handler = new FakeHttpMessageHandler();
+            for (var i = 0; i < 100; i++)
+            {
+                handler.Enqueue("/graphql", new HttpResponseMessage(HttpStatusCode.Forbidden));
+            }
+            var waited = TimeSpan.Zero;
+            var client = new GitHubReleaseApiClient(new HttpClient(handler), "token", wait => { waited += wait; return Task.CompletedTask; });
+
+            await client.PrefetchLatestVersionsAsync(new[] { "https://github.com/a/b" });
+
+            Assert.AreEqual(TimeSpan.FromMinutes(65), waited);
+        }
+
+        [TestMethod]
+        public async Task Prefetch_SplitsAFailingBatch()
+        {
+            var handler = new FakeHttpMessageHandler();
+            handler.Enqueue("/graphql", new HttpResponseMessage(HttpStatusCode.BadGateway));
+            var repository = "{\"latestRelease\":{\"tagName\":\"v1\"}}";
+            var half = "{\"data\":{" + string.Join(",", Enumerable.Range(0, 50).Select(i => $"\"r{i}\":{repository}")) + "}}";
+            handler.Enqueue("/graphql", JsonResponse(HttpStatusCode.OK, half));
+            handler.Enqueue("/graphql", JsonResponse(HttpStatusCode.OK, half));
+            var client = new GitHubReleaseApiClient(new HttpClient(handler), "token");
+
+            await client.PrefetchLatestVersionsAsync(Enumerable.Range(0, 100).Select(i => $"https://github.com/a/repo{i}"));
+
+            Assert.IsTrue((await client.GetLatestVersionAsync("https://github.com/a/repo99")).Success);
+            Assert.AreEqual(3, handler.RequestedUrls.Count);
+        }
+
+        [TestMethod]
+        public async Task Prefetch_DoesNothing_WithoutAToken()
+        {
+            var handler = new FakeHttpMessageHandler();
+            var client = new GitHubReleaseApiClient(new HttpClient(handler), null);
+
+            await client.PrefetchLatestVersionsAsync(new[] { "https://github.com/a/b" });
+
+            Assert.AreEqual(0, handler.RequestedUrls.Count);
         }
 
         [TestMethod]

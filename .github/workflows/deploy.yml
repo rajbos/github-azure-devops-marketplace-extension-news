@@ -104,9 +104,10 @@ jobs:
           TwitterAccessToken: 'TwitterAccessToken'
           TwitterAccessTokenSecret: 'TwitterAccessTokenSecret'
           BlobStorageConnectionString: ${{ secrets.BLOB_CONNECTION_STRING }}
-          # authenticates GitHub REST API version lookups (releases/tags) so known actions can be
-          # refreshed without loading their marketplace detail page; raises the rate limit from
-          # 60/hour (unauthenticated) to 1000/hour per repository.
+          # authenticates the GitHub API version lookups (releases/tags), so known actions can be
+          # refreshed without loading their marketplace detail page (about 5 seconds each). The lookups
+          # are GraphQL batches of 100 repositories: one run uses about 600 of the 1000 points per hour
+          # that all jobs share. The REST fallback has a separate limit of 1000 requests per hour.
           GitHubApiToken: ${{ secrets.GITHUB_TOKEN }}
 
   ConsolidateUpdates:
