@@ -188,6 +188,9 @@ jobs:
   PostNews:
     runs-on: ubuntu-latest
     needs: ConsolidateUpdates
+    # without a condition, GitHub skips this job when any GatherCharacter job was cancelled (for example
+    # at the 6-hour job limit), while ConsolidateUpdates has already saved the new baseline: that news is then lost
+    if: ${{ always() && needs.ConsolidateUpdates.result == 'success' }}
     permissions:
       contents: write
     environment:
