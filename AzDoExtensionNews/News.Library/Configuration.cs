@@ -7,11 +7,15 @@ namespace News.Library
     {
         private static bool _settingsLoaded;
         private static string _TwitterConsumerAPIKey;
+
+        /// <summary>
+        /// The Twitter settings are optional: posting to Twitter is disabled, so a missing key must not stop a run.
+        /// </summary>
         public static string TwitterConsumerAPIKey
         {
             get
             {
-                if (!_settingsLoaded || string.IsNullOrEmpty(_TwitterConsumerAPIKey))
+                if (!_settingsLoaded)
                 {
                     LoadSettings();
                 }
@@ -97,10 +101,10 @@ namespace News.Library
                                             .AddEnvironmentVariables()
                                             .Build();
 
-            var twitterConsumerApiKey = config["TwitterConsumerAPIKey"];
-            var twitterConsumerApiSecret = config["TwitterConsumerAPISecretKey"];
-            var twitterAccessToken = config["TwitterAccessToken"];
-            var twitterAccessTokenSecret = config["TwitterAccessTokenSecret"];
+            var twitterConsumerApiKey = NormalizeOptionalSetting(config["TwitterConsumerAPIKey"], nameof(TwitterConsumerAPIKey));
+            var twitterConsumerApiSecret = NormalizeOptionalSetting(config["TwitterConsumerAPISecretKey"], nameof(TwitterConsumerAPISecretKey));
+            var twitterAccessToken = NormalizeOptionalSetting(config["TwitterAccessToken"], nameof(TwitterAccessToken));
+            var twitterAccessTokenSecret = NormalizeOptionalSetting(config["TwitterAccessTokenSecret"], nameof(TwitterAccessTokenSecret));
             var rawConnectionString = config["BlobStorageConnectionString"];
             var normalizedBlobConnectionString = NormalizeBlobStorageConnectionString(rawConnectionString);
             var gitHubApiToken = NormalizeOptionalSetting(config["GitHubApiToken"], nameof(GitHubApiToken));
@@ -110,13 +114,7 @@ namespace News.Library
                 gitHubApiToken = Environment.GetEnvironmentVariable("GITHUB_TOKEN");
             }
 
-            // check them all
-            if (String.IsNullOrEmpty(twitterConsumerApiKey)) throw new ConfigurationException($"Error loading value for {nameof(TwitterConsumerAPIKey)}");
-            if (String.IsNullOrEmpty(twitterConsumerApiSecret)) throw new ConfigurationException($"Error loading value for {nameof(TwitterConsumerAPISecretKey)}");
-            if (String.IsNullOrEmpty(twitterAccessToken)) throw new ConfigurationException($"Error loading value for {nameof(TwitterAccessToken)}");
-            if (String.IsNullOrEmpty(twitterAccessTokenSecret)) throw new ConfigurationException($"Error loading value for {nameof(TwitterAccessTokenSecret)}");
-
-            // assign the validated values
+            // assign the loaded values
             _TwitterConsumerAPIKey = twitterConsumerApiKey;
             TwitterConsumerAPISecretKey = twitterConsumerApiSecret;
             TwitterAccessToken = twitterAccessToken;
