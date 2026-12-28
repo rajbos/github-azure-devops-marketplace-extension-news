@@ -16,6 +16,11 @@ namespace GitHubActionsNews
     {
         private const string GitHubMarketplaceUrl = "https://github.com/marketplace?type=actions";
         private static readonly string StorageFileName = "Actions";
+
+        // JavaScript expression for the links to all action results on a search page
+        private const string ResultHrefsScript =
+            @"Array.from(document.querySelectorAll('a'), a => a.getAttribute('href') || '')
+                .filter(href => /^(https:\/\/github\.com)?\/marketplace\/actions\//i.test(href))";
         private static Twitter twitter;
 
         // Created lazily (after Configuration.LoadSettings runs) rather than as an eager static
@@ -497,7 +502,7 @@ namespace GitHubActionsNews
             return ScrapePageAsync(page, pageNumber, logger, null, null).GetAwaiter().GetResult();
         }
 
-        private static async Task<List<GitHubAction>> ScrapePageAsync(IPage page, int pageNumber, StringBuilder logger, IReadOnlyDictionary<string, GitHubAction> existingActionsByUrl, GitHubReleaseApiClient apiClient)
+        internal static async Task<List<GitHubAction>> ScrapePageAsync(IPage page, int pageNumber, StringBuilder logger, IReadOnlyDictionary<string, GitHubAction> existingActionsByUrl, GitHubReleaseApiClient apiClient)
         {
             var actionList = new List<GitHubAction>();
             try
@@ -505,29 +510,13 @@ namespace GitHubActionsNews
                 await ScrollPaginatorIntoView(page);
 
                 // Scrape the page
-                var anchors = await page.Locator("a").AllAsync();
-                var actionAnchors = new List<ILocator>();
-                foreach (var anchor in anchors)
+                var actionHrefs = await GetResultHrefsAsync(page);
+
+                Log.Message($"Page {pageNumber}: Found {actionHrefs.Length} actions, current url: {page.Url}", logger);
+
+                foreach (var actionHref in actionHrefs)
                 {
-                    var href = await anchor.GetAttributeAsync("href");
-                    if (string.IsNullOrWhiteSpace(href))
-                    {
-                        continue;
-                    }
-
-                    if (href.StartsWith("https://github.com/marketplace/actions/", StringComparison.OrdinalIgnoreCase) ||
-                        href.StartsWith("/marketplace/actions/", StringComparison.OrdinalIgnoreCase))
-                    {
-                        actionAnchors.Add(anchor);
-                    }
-                }
-                var actionTags = actionAnchors.ToList();
-
-                Log.Message($"Page {pageNumber}: Found {actionTags.Count} actions, current url: {page.Url}", logger);
-
-                foreach (var action in actionTags)
-                {
-                    var (ghAction, usedMarketplacePage) = await ParseActionAsync(action, page, existingActionsByUrl, apiClient);
+                    var (ghAction, usedMarketplacePage) = await ParseActionAsync(actionHref, page, existingActionsByUrl, apiClient);
                     if (usedMarketplacePage)
                     {
                         Thread.Sleep(2000); // try to cut down on ratelimit messages - only needed when we actually loaded a marketplace page
@@ -572,25 +561,15 @@ namespace GitHubActionsNews
 
                     // most actions no longer load a page of their own, so pace the search pages to prevent ratelimiting
                     await Task.Delay(2000);
+                    var previousHrefs = await GetResultHrefsAsync(page);
                     await nextButton.ClickAsync(new LocatorClickOptions { Timeout = 10000 });
 
-                    // Wait for pagination to update to the next page
-                    if (!string.IsNullOrWhiteSpace(currentPageNumber))
+                    if (!await WaitForNextResultsAsync(page, $"{paginatorSelector} a[aria-current='page']", currentPageNumber, previousHrefs))
                     {
-                        try
-                        {
-                            await page.WaitForFunctionAsync(
-                                "args => { const el = document.querySelector(args.selector); return el && el.textContent.trim() !== args.previous; }",
-                                new { selector = $"{paginatorSelector} a[aria-current='page']", previous = currentPageNumber },
-                                new PageWaitForFunctionOptions { Timeout = 10000 });
-                        }
-                        catch
-                        {
-                            Log.Message("Pagination current page indicator did not update in time; continuing with available content", logger);
-                        }
+                        Log.Message("The results of the next page did not show in time; loading that page directly", logger);
+                        await page.GotoAsync(new Uri(new Uri(page.Url), nextHref).ToString());
                     }
 
-                    await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
                     await ScrollPaginatorIntoView(page);
 
                     if (!string.IsNullOrWhiteSpace(currentPageNumber))
@@ -624,6 +603,37 @@ namespace GitHubActionsNews
             }
 
             return actionList;
+        }
+
+        // Reads all result links in one call. Reading them one by one is not safe, since the page can
+        // replace its results in between.
+        private static Task<string[]> GetResultHrefsAsync(IPage page)
+        {
+            return page.EvaluateAsync<string[]>($"() => {ResultHrefsScript}");
+        }
+
+        // The marketplace updates the url and the paginator right after the click, but keeps showing the
+        // results of the previous page until the new ones are loaded. The network can be idle in between,
+        // so wait until the result links themselves have changed.
+        private static async Task<bool> WaitForNextResultsAsync(IPage page, string currentPageSelector, string previousPageNumber, string[] previousHrefs)
+        {
+            try
+            {
+                await page.WaitForFunctionAsync(
+                    $@"args => {{
+                        const current = document.querySelector(args.selector);
+                        const hrefs = {ResultHrefsScript};
+                        return current && current.textContent.trim() !== args.previousPage
+                            && hrefs.length > 0 && hrefs.join() !== args.previousHrefs;
+                    }}",
+                    new { selector = currentPageSelector, previousPage = previousPageNumber, previousHrefs = string.Join(",", previousHrefs) },
+                    new PageWaitForFunctionOptions { Timeout = 10000 });
+                return true;
+            }
+            catch (Exception e) when (e is TimeoutException or PlaywrightException)
+            {
+                return false;
+            }
         }
 
         private static async Task ScrollPaginatorIntoView(IPage page)
@@ -672,16 +682,15 @@ namespace GitHubActionsNews
             }
         }
 
-        private static GitHubAction ParseAction(ILocator action, IPage page)
+        private static GitHubAction ParseAction(string href, IPage page)
         {
-            return ParseActionAsync(action, page, null, null).GetAwaiter().GetResult().Action;
+            return ParseActionAsync(href, page, null, null).GetAwaiter().GetResult().Action;
         }
 
-        private static async Task<(GitHubAction Action, bool UsedMarketplacePage)> ParseActionAsync(ILocator action, IPage page, IReadOnlyDictionary<string, GitHubAction> existingActionsByUrl, GitHubReleaseApiClient apiClient)
+        private static async Task<(GitHubAction Action, bool UsedMarketplacePage)> ParseActionAsync(string href, IPage page, IReadOnlyDictionary<string, GitHubAction> existingActionsByUrl, GitHubReleaseApiClient apiClient)
         {
             try
             {
-                var href = await action.GetAttributeAsync("href");
                 if (string.IsNullOrWhiteSpace(href))
                 {
                     return (null, false);
