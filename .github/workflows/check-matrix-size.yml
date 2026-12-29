@@ -1,0 +1,51 @@
+name: Check matrix size
+
+# Warns in an issue before a matrix job of the deploy workflow no longer fits in the 6-hour job limit.
+# This is a separate workflow, so it can never block the news and the deploy workflow needs no issue permissions.
+on:
+  workflow_run:
+    workflows: ["Scheduled Build and Deploy"]
+    types:
+      - completed
+    branches:
+      - main
+
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'ID of the "Scheduled Build and Deploy" run to check'
+        required: true
+
+permissions:
+  contents: read
+
+# runs update the same issue
+concurrency: check-matrix-size
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read # read the jobs and artifacts of the deploy run
+      contents: read
+      issues: write
+    env:
+      RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download the number of results per matrix job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: shard-metrics-*
+          path: shard-metrics
+          merge-multiple: true
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Check the matrix jobs and update the issue
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/workflows/checkMatrixSize.ps1 -runId $env:RUN_ID -metricsPath shard-metrics

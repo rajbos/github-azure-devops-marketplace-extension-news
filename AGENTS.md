@@ -47,6 +47,12 @@ Choose focused tests appropriate to the change; the GitHub release API client te
 pwsh -NoProfile -File .\.github\workflows\tests\publishing.Tests.ps1
 ```
 
+For changes to the matrix size check (`checkMatrixSize.ps1`), run its regression checks, which mock all GitHub API calls:
+
+```powershell
+pwsh -NoProfile -File .\.github\workflows\tests\matrixSize.Tests.ps1
+```
+
 The manually dispatched **Check repository PAT** workflow checks the stored classic PAT's authentication, repository scope and push access, and performs unchanged default-branch dry-run pushes to both repositories. It does not exercise pull-request creation; that permission is inferred from scope and access. A successful dry-run does not prove a future changed commit will pass branch protection or other server-side rules. This is a live credential/network check, not a local test; do not dispatch it without authorization.
 
 ## Side effects and credentials
