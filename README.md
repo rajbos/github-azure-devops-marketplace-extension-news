@@ -24,6 +24,9 @@ Posting for the GitHub Actions news goes to https://devops-actions.github.io/git
 
 Each run posts at most 100 new or updated GitHub Actions, oldest changes first, to keep the publishing job within its time limit. The remaining changes stay out of the stored `Actions-Full-Overview` baseline, so the next run picks them up.
 
+### Version lookups for known actions
+The versions of actions that are already stored are looked up with batched GitHub GraphQL queries (100 repositories per query, 1 point each). Only new actions, and actions without a known repository or version, are read from their marketplace page, which takes about 5 seconds per action. When the GraphQL rate limit is reached, the run waits for the reset (65 minutes at most in total) before it falls back to the REST API and the marketplace pages.
+
 ### Blob storage credentials
 Set `BlobStorageConnectionString` locally or the `BLOB_CONNECTION_STRING` Actions secret to either an Azure Storage connection string or the full HTTPS container SAS URL used by `BLOB_SAS_TOKEN` in actions-marketplace-checks. Keep either value secret. A container SAS URL must point to the existing destination container and have read, create, write, and list permissions. It is used as-is and does not create the container; blob-scoped SAS URLs and bare SAS tokens are not supported. Connection strings retain their existing behavior of creating and using the `data` container.
 

@@ -235,6 +235,10 @@ namespace GitHubActionsNews
             var existingActions = Storage.ReadFromJson<GitHubAction>(storeFileName, storeFileName);
             var existingActionsByUrl = BuildExistingActionsByUrlLookup(existingActions);
 
+            // look up the versions of all known actions in batches: loading their marketplace pages takes
+            // about 5 seconds per action, which exceeds the 6-hour job limit for the largest queries
+            await GitHubApiClient.PrefetchLatestVersionsAsync(existingActionsByUrl.Values.Select(item => item.RepoUrl));
+
             // check if query is a single letter, but is not a number
             if (query.Length == 1 && !int.TryParse(query, out var a))
             {
@@ -566,6 +570,8 @@ namespace GitHubActionsNews
 
                     Log.Message($"Navigating to next page from current page label [{currentPageNumber ?? "unknown"}]", logger);
 
+                    // most actions no longer load a page of their own, so pace the search pages to prevent ratelimiting
+                    await Task.Delay(2000);
                     await nextButton.ClickAsync(new LocatorClickOptions { Timeout = 10000 });
 
                     // Wait for pagination to update to the next page

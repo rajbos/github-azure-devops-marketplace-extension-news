@@ -20,7 +20,7 @@ namespace GitHubActionsNews
     /// Looks up the latest release/tag for a repository via the GitHub REST API, so callers can
     /// detect version changes without loading the marketplace detail page with Playwright.
     /// </summary>
-    public class GitHubReleaseApiClient
+    public partial class GitHubReleaseApiClient
     {
         // Stop calling the API once we get this close to the limit, so a single run never exhausts
         // the token's remaining budget for other jobs running in the same hour.
@@ -29,10 +29,17 @@ namespace GitHubActionsNews
         private readonly HttpClient _httpClient;
         private readonly object _stateLock = new object();
         private int _rateLimitRemaining = int.MaxValue;
+        private DateTimeOffset? _rateLimitResetAt;
         private DateTimeOffset? _backoffUntil;
 
         public GitHubReleaseApiClient(HttpClient httpClient, string token)
+            : this(httpClient, token, Task.Delay)
         {
+        }
+
+        internal GitHubReleaseApiClient(HttpClient httpClient, string token, Func<TimeSpan, Task> delay)
+        {
+            _delay = delay;
             _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
 
             if (_httpClient.DefaultRequestHeaders.UserAgent.Count == 0)
@@ -66,6 +73,13 @@ namespace GitHubActionsNews
                             return true;
                         }
                         _backoffUntil = null;
+                    }
+
+                    if (_rateLimitResetAt.HasValue && DateTimeOffset.UtcNow >= _rateLimitResetAt.Value)
+                    {
+                        // a new rate limit window has started, so the last seen remaining count no longer applies
+                        _rateLimitRemaining = int.MaxValue;
+                        _rateLimitResetAt = null;
                     }
 
                     return _rateLimitRemaining <= RateLimitSafetyThreshold;
@@ -104,15 +118,21 @@ namespace GitHubActionsNews
         /// </summary>
         public async Task<GitHubReleaseLookupResult> GetLatestVersionAsync(string repoUrl)
         {
-            if (IsRateLimited)
-            {
-                return new GitHubReleaseLookupResult { Success = false, RateLimited = true };
-            }
-
             var (owner, repo) = ParseOwnerRepo(repoUrl);
             if (owner == null || repo == null)
             {
                 return new GitHubReleaseLookupResult { Success = false };
+            }
+
+            if (_prefetchedVersions.TryGetValue($"{owner}/{repo}", out var prefetchedVersion))
+            {
+                // null means the prefetch found no repository, release or tag: the REST calls would not either
+                return new GitHubReleaseLookupResult { Success = prefetchedVersion != null, Version = prefetchedVersion };
+            }
+
+            if (IsRateLimited)
+            {
+                return new GitHubReleaseLookupResult { Success = false, RateLimited = true };
             }
 
             var releaseResult = await FetchAsync($"https://api.github.com/repos/{owner}/{repo}/releases/latest");
@@ -187,11 +207,12 @@ namespace GitHubActionsNews
             lock (_stateLock)
             {
                 _rateLimitRemaining = remaining;
+                _rateLimitResetAt = GetRateLimitReset(response);
             }
 
             if (remaining <= RateLimitSafetyThreshold)
             {
-                Log.Message($"GitHub API rate limit remaining is low [{remaining}]; further version lookups this run will fall back to marketplace scraping.");
+                Log.Message($"GitHub API rate limit remaining is low [{remaining}]; version lookups fall back to marketplace scraping until the limit resets.");
             }
         }
 
