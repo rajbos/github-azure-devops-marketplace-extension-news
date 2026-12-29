@@ -12,13 +12,14 @@ function Assert($condition, $message) {
 
 # load only the functions of the publishing script, running it would create and push posts
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..' 'createBlogPostsFromUpdates.ps1'), [ref]$null, [ref]$null)
-foreach ($name in 'GetReadmeContent', 'GetActionSummary', 'CallOllama', 'WriteSummaryReport') {
+foreach ($name in 'GetReleaseBody', 'GetCommitsForTag', 'GetReadmeContent', 'GetUpdateSources', 'GetActionSummary', 'CallOllama', 'WriteSummaryReport') {
     $function = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }.GetNewClosure(), $true)
     . ([scriptblock]::Create($function.Extent.Text))
 }
 function LoadPromptTemplate { 'Summarize {README_CONTENT}' }
 function Start-Sleep { }
-function ApiCall {
+function ApiCall($url) {
+    if ($url -match '/releases/tags/') { return @{ body = "notes of $url" } }
     if ($mock.status) {
         $response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]$mock.status)
         throw [Microsoft.PowerShell.Commands.HttpResponseException]::new('Synthetic failure', $response)
@@ -32,8 +33,10 @@ function Invoke-RestMethod {
 function Get-Failure($status, $ollamaFails) {
     $mock.status = $status
     $mock.ollamaFails = $ollamaFails
-    $script:summaryFailure = $null
-    $summary = GetActionSummary -repo 'repo' -owner 'owner' 3>$null 6>$null
+    $update = [pscustomobject]@{ RepoUrl = 'https://github.com/owner/repo'; Version = 'v1' }
+    $source = GetUpdateSources -allUpdates $update 3>$null 6>$null
+    $script:summaryFailure = $source.ReadmeFailure
+    $summary = GetActionSummary -repo 'repo' -owner 'owner' -readmeContent $source.Readme 3>$null 6>$null
     [pscustomobject]@{ Summary = $summary; Reason = $script:summaryFailure }
 }
 
@@ -60,6 +63,17 @@ try {
     Assert ((Get-Failure 401 $false).Reason -eq 'Could not read the README: HTTP 401') 'An expired token must be a failure.'
     Assert (-not (Get-Failure 404 $false).Reason) 'A repository without a README must not be a failure.'
     Assert ((Get-Failure 0 $true).Reason -eq 'Ollama: connection refused') 'An Ollama error must be a failure.'
+
+    $mock.status = 0
+    $sources = @(GetUpdateSources -allUpdates @(
+        [pscustomobject]@{ RepoUrl = 'https://github.com/o/first'; Version = 'v1' }
+        [pscustomobject]@{ RepoUrl = ''; Version = 'v1' }
+        [pscustomobject]@{ RepoUrl = 'https://github.com/o/no-version'; Version = '' }
+        [pscustomobject]@{ RepoUrl = 'https://github.com/o/last'; Version = 'v2' }
+    ) 3>$null 6>$null)
+    Assert ($sources.Count -eq 4) 'Every update must have a result, they are matched by position.'
+    Assert ($sources[0].Readme -eq 'readme' -and $sources[0].ReleaseBody -match 'o/first/releases/tags/v1') 'The README and release notes must be read.'
+    Assert ($sources[2].Error -and $sources[3].Repo -eq 'last' -and -not $sources[3].Error) 'A failed update must not stop the next ones.'
 
     $generated = [pscustomobject]@{ Repo = 'o/good'; Status = 'generated'; Reason = $null }
     $noReadme = [pscustomobject]@{ Repo = 'o/empty'; Status = 'no-readme'; Reason = $null }

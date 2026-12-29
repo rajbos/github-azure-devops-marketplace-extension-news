@@ -24,9 +24,14 @@ $updatesLoop = $ast.Find({
 }, $true)
 Assert ($null -ne $updatesLoop) 'Could not find the loop that creates the blog posts.'
 $progressOutput = & {
-    function CreateBlogPost { param($update) if ($update -eq 'fails') { throw 'Synthetic failure' } }
+    function CreateBlogPost {
+        param($update, $source)
+        Write-Host "Creating $update with $source"
+        if ($update -eq 'fails') { throw 'Synthetic failure' }
+    }
     function Start-Sleep { }
     $updates = @('first', 'fails', 'last')
+    $sources = @('source 1', 'source 2', 'source 3')
     $totalUpdates = $updates.Count
     $counter = 0
     $processed = 0
@@ -35,6 +40,7 @@ $progressOutput = & {
 foreach ($step in 1..3) {
     Assert ($progressOutput.Contains("Progress: processed [$step/3] blog posts")) "Progress for post $step of 3 is missing."
 }
+Assert ($progressOutput.Contains('Creating last with source 3')) 'Every post must get its own release notes and README, also after a failed post.'
 
 # Only synthetic credentials are used, and no network requests are made.
 $settingsNames = @(
@@ -150,6 +156,12 @@ try {
     $source = $ast.Extent.Text
     Assert ($source -notmatch 'https://x:|git config --local http\.|-access_token \$token') 'Publishing script retains unsafe credential handling.'
     Assert ($source.IndexOf('PushNews -ValidateAccess') -lt $source.IndexOf('foreach ($update in $updates)')) 'Access validation must precede post generation.'
+    Assert ($source.IndexOf('$sources = @(GetUpdateSources') -lt $source.IndexOf('foreach ($update in $updates)')) 'All reads with the GitHub App token must precede post generation, it expires after an hour.'
+    $createFunction = $ast.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'CreateBlogPost'
+    }, $true)
+    Assert ($createFunction.Extent.Text -notmatch 'GetReleaseBody|GetCommitsForTag|GetReadmeContent|ApiCall') 'Creating a post must not use the GitHub App token.'
     Write-Host 'Publishing regression checks passed (mocked success/failure and real local Git push).'
 }
 finally {

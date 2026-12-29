@@ -298,7 +298,8 @@ function GetActionSummary {
         [Parameter(Mandatory = $true)]
         [string] $repo,
         [Parameter(Mandatory = $true)]
-        [string] $owner
+        [string] $owner,
+        [string] $readmeContent
     )
 
     try {
@@ -310,8 +311,6 @@ function GetActionSummary {
             return $null
         }
 
-        # Get README content
-        $readmeContent = GetReadmeContent -repo $repo -owner $owner
         if (-not $readmeContent -or $readmeContent -eq "") {
             Write-Warning "Cannot generate action summary without README content"
             return $null
@@ -368,10 +367,47 @@ function WriteSummaryReport {
     Add-Content -Path $summaryFile -Value $lines
 }
 
+# Reads everything that needs the GitHub App token. That token expires after an hour and generating the
+# summaries takes longer, so this has to be done for all updates before the first summary.
+function GetUpdateSources {
+    Param (
+        [object[]] $allUpdates
+    )
+
+    foreach ($item in $allUpdates) {
+        $source = [PSCustomObject]@{ Owner = $null; Repo = $null; ReleaseBody = ""; Readme = ""; ReadmeFailure = $null; Error = $null }
+        # one result per update, also without a repository: the results are matched by position
+        if ($item.RepoUrl) {
+            try {
+                $splitted = $item.RepoUrl.Replace(";", "").Replace("https://github.com/", "").Split("/")
+                $source.Owner = $splitted[0]
+                $source.Repo = $splitted[1]
+
+                $source.ReleaseBody = GetReleaseBody -repo $source.Repo -owner $source.Owner -tag $item.Version
+                if ([string]::IsNullOrEmpty($source.ReleaseBody)) {
+                    Write-Host "No release notes found for [$($source.Owner)/$($source.Repo)] tag [$($item.Version)], falling back to commit list..."
+                    $source.ReleaseBody = GetCommitsForTag -repo $source.Repo -owner $source.Owner -tag $item.Version
+                }
+
+                $script:summaryFailure = $null
+                $source.Readme = GetReadmeContent -repo $source.Repo -owner $source.Owner
+                $source.ReadmeFailure = $script:summaryFailure
+            }
+            catch {
+                # reported when the post is created, so the other updates continue
+                $source.Error = "$_"
+            }
+        }
+        $source
+    }
+}
+
 function CreateBlogPost {
     Param (
         [Parameter(Mandatory = $true)]
-        [PSCustomObject]$update
+        [PSCustomObject]$update,
+        [Parameter(Mandatory = $true)]
+        [PSCustomObject]$source
     )
 
     if (!$update.RepoUrl || $update.RepoUrl -eq "") {
@@ -379,22 +415,21 @@ function CreateBlogPost {
         return
     }
 
-    $splitted = $update.RepoUrl.Replace(";", "").Replace("https://github.com/", "").Split("/")
-    $owner = $splitted[0]
-    $repo = $splitted[1]
+    if ($source.Error) {
+        throw $source.Error
+    }
+
+    $owner = $source.Owner
+    $repo = $source.Repo
     Write-Host "Found repo [$repo] and owner [$owner] for update [$update]"
     $dependentsNumber = GetDependentsForRepo -repo $repo -owner $owner
 
-    $releaseBody = GetReleaseBody -repo $repo -owner $owner -tag $update.Version
-    if ([string]::IsNullOrEmpty($releaseBody)) {
-        Write-Host "No release notes found for [$owner/$repo] tag [$($update.Version)], falling back to commit list..."
-        $releaseBody = GetCommitsForTag -repo $repo -owner $owner -tag $update.Version
-    }
+    $releaseBody = $source.ReleaseBody
 
     # Get action summary using GitHub Models
     Write-Host "Attempting to generate action summary for [$owner/$repo]..."
-    $script:summaryFailure = $null
-    $actionSummary = GetActionSummary -repo $repo -owner $owner
+    $script:summaryFailure = $source.ReadmeFailure
+    $actionSummary = GetActionSummary -repo $repo -owner $owner -readmeContent $source.Readme
     $summaryStatus = if ($actionSummary) { 'generated' } elseif ($script:summaryFailure) { 'failed' } else { 'no-readme' }
     $script:summaryResults += [PSCustomObject]@{ Repo = "$owner/$repo"; Status = $summaryStatus; Reason = $script:summaryFailure }
     if ($actionSummary) {
@@ -561,13 +596,17 @@ PushNews -ValidateAccess
 #     "Updated": "2020-12-09T17:25:39.0724078Z",
 #     "RepoUrl": "zzzze/webhook-trigger"
 #   }
+Write-Host "Reading the release notes and READMEs of [$totalUpdates] updates"
+$sources = @(GetUpdateSources -allUpdates $updates)
+Write-Host "Finished reading the release notes and READMEs"
+
 $counter = 0
 $processed = 0
 $summaryResults = @()
 foreach ($update in $updates) {
     # create the file name
     try {
-        CreateBlogPost -update $update
+        CreateBlogPost -update $update -source $sources[$processed]
         # sleep 2 seconds
         Start-Sleep -Seconds 2
         $counter++
