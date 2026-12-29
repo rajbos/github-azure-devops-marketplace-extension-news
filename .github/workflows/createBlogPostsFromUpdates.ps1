@@ -19,6 +19,8 @@ if ($null -eq $updates) {
     Write-Host "No updates found"
     exit 0
 }
+$totalUpdates = @($updates).Count
+Write-Host "Need to create [$totalUpdates] blog posts"
 
 # get the name of the new folder
 $folderName = $repositoryUrl.Split("/")[-1].Split(".")[0]
@@ -512,6 +514,7 @@ PushNews -ValidateAccess
 #     "RepoUrl": "zzzze/webhook-trigger"
 #   }
 $counter = 0
+$processed = 0
 foreach ($update in $updates) {
     # create the file name
     try {
@@ -524,6 +527,9 @@ foreach ($update in $updates) {
         Write-Host "Error creating blog post for update [$update]"
         Write-Host "$_"
     }
+    # count failures as well, so the progress always reaches the total
+    $processed++
+    Write-Host "Progress: processed [$processed/$totalUpdates] blog posts"
 }
 
 # show what we did

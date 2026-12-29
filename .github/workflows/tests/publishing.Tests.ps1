@@ -17,6 +17,25 @@ $pushFunction = $ast.Find({
 }, $true)
 . ([scriptblock]::Create($pushFunction.Extent.Text))
 
+# Run the real loop with stubs: progress must reach the total, also when a post fails.
+$updatesLoop = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.ForEachStatementAst] -and $node.Condition.Extent.Text -eq '$updates'
+}, $true)
+Assert ($null -ne $updatesLoop) 'Could not find the loop that creates the blog posts.'
+$progressOutput = & {
+    function CreateBlogPost { param($update) if ($update -eq 'fails') { throw 'Synthetic failure' } }
+    function Start-Sleep { }
+    $updates = @('first', 'fails', 'last')
+    $totalUpdates = $updates.Count
+    $counter = 0
+    $processed = 0
+    . ([scriptblock]::Create($updatesLoop.Extent.Text))
+} 6>&1 | Out-String
+foreach ($step in 1..3) {
+    Assert ($progressOutput.Contains("Progress: processed [$step/3] blog posts")) "Progress for post $step of 3 is missing."
+}
+
 # Only synthetic credentials are used, and no network requests are made.
 $settingsNames = @(
     'NEWS_PUBLISH_TOKEN', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0',
