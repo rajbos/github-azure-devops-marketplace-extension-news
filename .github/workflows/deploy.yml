@@ -4,7 +4,7 @@ env:
   ArtifactName: 'AzDoNews'
   # The organization where the GitHub App is installed that reads public data from the GitHub API. The app has
   # its own rate limits, so a run does not use up the GITHUB_TOKEN limit that the checks on pull requests need.
-  AppOwner: actions-marketplace-validations
+  AppOwner: devops-actions
 
 on:
   schedule:
