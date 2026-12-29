@@ -177,7 +177,7 @@ jobs:
           & $script install chromium --with-deps
 
       - name: App Settings Variable Substitution
-        uses: rajbos-actions/variable-substitution@ae7b1f3676ae374dc70282e6b9650bc50b611222 # v1.2
+        uses: devops-actions/variable-substitution@2344e258b5e8b1bd83b53f14271a410f7a4f5a44 # v3.1.0
         with:
           files: 'ArtifactFolder/appsettings.json'
         env:

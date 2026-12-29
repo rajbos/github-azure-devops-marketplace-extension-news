@@ -26,18 +26,18 @@ runs:
   steps:
     
     - name: Download artifact from build job
-      uses: actions/download-artifact@6b208ae046db98c579e8a3aa621ab581ff575935 # v4.1.1
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: ${{ inputs.artifactName }}
         path: ./ArtifactFolder
 
     - name: Setup .NET
-      uses: actions/setup-dotnet@d4c94342e560b34958eacfc5d055d21461ed1c5d # v5.0.0
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
       with:
         dotnet-version: 10.x
 
     # these are needed to be able to run playwright, as it will not work with just artifact from the build job
-    - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v3.5.3
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         path: repo
 
@@ -51,7 +51,7 @@ runs:
     # / end of extra stuff
 
     - name: App Settings Variable Substitution
-      uses: rajbos-actions/variable-substitution@ae7b1f3676ae374dc70282e6b9650bc50b611222 # v1.2
+      uses: devops-actions/variable-substitution@2344e258b5e8b1bd83b53f14271a410f7a4f5a44 # v3.1.0
       with:
         files: 'repo/AzDoExtensionNews/GitHubActionsNews/bin/Release/net10.0/appsettings.json'
       env:
@@ -81,7 +81,7 @@ runs:
         Write-Host "::endgroup::"
 
     - name: Upload any error files
-      uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: error-pages-${{ inputs.characters }}
         path: Error_Page_*
