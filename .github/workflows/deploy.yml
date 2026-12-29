@@ -26,13 +26,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - name: Harden Runner
-      uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
       with:
         egress-policy: audit # TODO: change to 'egress-policy: block' after couple of runs
 
     # the GatherCharacter jobs may fail without failing the run, so stop here if the app does not work
     - name: Check the GitHub App credentials
-      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
       with:
         client-id: ${{ vars.APPLICATION_ID_4 }}
         private-key: ${{ secrets.AUTOMATION_APP_KEY4 }}
@@ -106,7 +106,7 @@ jobs:
 
       - name: Get a GitHub App token
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.APPLICATION_ID_4 }}
           private-key: ${{ secrets.AUTOMATION_APP_KEY4 }}
@@ -244,7 +244,7 @@ jobs:
 
       - name: Get a GitHub App token
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.APPLICATION_ID_4 }}
           private-key: ${{ secrets.AUTOMATION_APP_KEY4 }}
