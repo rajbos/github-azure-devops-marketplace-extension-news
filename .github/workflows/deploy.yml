@@ -2,6 +2,9 @@ name: Scheduled Build and Deploy
 
 env:
   ArtifactName: 'AzDoNews'
+  # The organization where the GitHub App is installed that reads public data from the GitHub API. The app has
+  # its own rate limits, so a run does not use up the GITHUB_TOKEN limit that the checks on pull requests need.
+  AppOwner: actions-marketplace-validations
 
 on:
   schedule:
@@ -26,6 +29,14 @@ jobs:
       uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
       with:
         egress-policy: audit # TODO: change to 'egress-policy: block' after couple of runs
+
+    # the GatherCharacter jobs may fail without failing the run, so stop here if the app does not work
+    - name: Check the GitHub App credentials
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      with:
+        client-id: ${{ vars.APPLICATION_ID_4 }}
+        private-key: ${{ secrets.AUTOMATION_APP_KEY4 }}
+        owner: ${{ env.AppOwner }}
 
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v3.5.3
 
@@ -93,6 +104,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v3.5.3
 
+      - name: Get a GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.APPLICATION_ID_4 }}
+          private-key: ${{ secrets.AUTOMATION_APP_KEY4 }}
+          owner: ${{ env.AppOwner }}
+
       - name: Run Character Command
         uses: ./.github/actions/character-to-run/
         with:
@@ -106,9 +125,10 @@ jobs:
           BlobStorageConnectionString: ${{ secrets.BLOB_CONNECTION_STRING }}
           # authenticates the GitHub API version lookups (releases/tags), so known actions can be
           # refreshed without loading their marketplace detail page (about 5 seconds each). The lookups
-          # are GraphQL batches of 100 repositories: one run uses about 600 of the 1000 points per hour
-          # that all jobs share. The REST fallback has a separate limit of 1000 requests per hour.
-          GitHubApiToken: ${{ secrets.GITHUB_TOKEN }}
+          # are GraphQL batches of 100 repositories: one run uses about 600 points of the hourly GraphQL
+          # limit of the app. The REST fallback has a separate limit. The token expires after 1 hour, which
+          # is enough for the batches at the start of the job; later lookups fall back to the marketplace page.
+          GitHubApiToken: ${{ steps.app-token.outputs.token }}
 
   ConsolidateUpdates:
     runs-on: windows-latest
@@ -222,12 +242,20 @@ jobs:
         with:
           model: qwen2.5-coder:3b
 
+      - name: Get a GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.APPLICATION_ID_4 }}
+          private-key: ${{ secrets.AUTOMATION_APP_KEY4 }}
+          owner: ${{ env.AppOwner }}
+
       - name: Create blogposts updates for updates
         shell: pwsh
         env:
           OLLAMA_MODEL: qwen2.5-coder:3b
           NEWS_PUBLISH_TOKEN: ${{ secrets.PAT }}
-          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           ls
           cd .github/workflows/
