@@ -126,6 +126,7 @@ try {
 
     $workflow = Get-Content (Join-Path $PSScriptRoot '..\deploy.yml') -Raw
     Assert ($workflow -match 'NEWS_PUBLISH_TOKEN: \$\{\{ secrets.PAT \}\}') 'Workflow must provide PAT through environment.'
+    Assert ($workflow -notmatch 'secrets\.GITHUB_TOKEN|github\.token') 'API reads must use the GitHub App token, not the shared GITHUB_TOKEN rate limit.'
     Assert ($workflow -notmatch '-token \$\{\{ secrets.PAT \}\}') 'Workflow must not interpolate PAT into the script.'
     $source = $ast.Extent.Text
     Assert ($source -notmatch 'https://x:|git config --local http\.|-access_token \$token') 'Publishing script retains unsafe credential handling.'
