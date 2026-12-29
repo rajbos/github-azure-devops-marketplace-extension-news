@@ -28,6 +28,9 @@ jobs:
     - name: Test the matrix size check without network access
       shell: pwsh
       run: ./.github/workflows/tests/matrixSize.Tests.ps1
+    - name: Test the AI summary check without network access
+      shell: pwsh
+      run: ./.github/workflows/tests/summaries.Tests.ps1
 
   ci-build:
     runs-on: ubuntu-latest

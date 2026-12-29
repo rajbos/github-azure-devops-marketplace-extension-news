@@ -34,8 +34,15 @@ The deploy workflow splits the marketplace search over a matrix of characters, a
 
 It keeps one open issue up to date with these jobs and their largest searches, comments when a job is added, and closes the issue after a complete run without such jobs. To fix a reported job, split its value in the `character` matrix of `deploy.yml`. The limits are the default parameters of `.github/workflows/checkMatrixSize.ps1`. To check an earlier run, start the workflow manually with its run ID.
 
+### AI summary check
+The `PostNews` job adds an AI summary to every post, and still creates the post when that fails. The step summary of the job shows how many summaries were generated and failed, with the reason per repository. A repository without a README is counted separately, not as a failure.
+
+When all summaries of a run failed, the **Check AI summaries** workflow creates an issue with the reasons. It comments on that issue for every next run in which all summaries fail, and closes it after a run that generates summaries again.
+
 ### GitHub App for API reads
 The deploy workflow reads versions, release notes, commits and READMEs of public repositories with a token of a GitHub App, instead of the `GITHUB_TOKEN`. All workflows in a repository share the rate limit of the `GITHUB_TOKEN`, so a deploy run could make the checks on pull requests fail.
+
+The token expires after an hour, and generating the AI summaries can take longer. The publishing script therefore reads the release notes, commits and READMEs of all updates before it creates the first post. The push to the news repository uses the `PAT` instead.
 
 The app is [gh-marketplace-extension-news](https://github.com/apps/gh-marketplace-extension-news), installed on the `devops-actions` organization. The workflow needs the Actions variable `APPLICATION_ID_4` (the app ID) and the Actions secret `AUTOMATION_APP_KEY4` (the private key). Despite the same names, this is a different app than in actions-marketplace-checks. The run stops in the `Build` job when these are missing or no longer valid.
 

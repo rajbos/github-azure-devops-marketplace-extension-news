@@ -1,0 +1,52 @@
+name: Check AI summaries
+
+# Reports in an issue when all AI summaries of a deploy run failed.
+# This is a separate workflow, so it can never block the news and the deploy workflow needs no issue permissions.
+on:
+  workflow_run:
+    workflows: ["Scheduled Build and Deploy"]
+    types:
+      - completed
+    branches:
+      - main
+
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'ID of the "Scheduled Build and Deploy" run to check'
+        required: true
+
+permissions:
+  contents: read
+
+# runs update the same issue
+concurrency: check-ai-summaries
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read # read the artifacts of the deploy run
+      contents: read
+      issues: write
+    env:
+      RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download the AI summary results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          # a pattern does not fail when the run has no results
+          pattern: summary-metrics*
+          path: summary-metrics
+          merge-multiple: true
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Check the AI summaries and update the issue
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/workflows/checkSummaries.ps1 -runId $env:RUN_ID -metricsPath summary-metrics/summary-metrics.json

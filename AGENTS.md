@@ -53,6 +53,12 @@ For changes to the matrix size check (`checkMatrixSize.ps1`), run its regression
 pwsh -NoProfile -File .\.github\workflows\tests\matrixSize.Tests.ps1
 ```
 
+For changes to the AI summary reporting (`checkSummaries.ps1`, or the summary functions in `createBlogPostsFromUpdates.ps1`), run its regression checks, which mock all API calls:
+
+```powershell
+pwsh -NoProfile -File .\.github\workflows\tests\summaries.Tests.ps1
+```
+
 The manually dispatched **Check repository PAT** workflow checks the stored classic PAT's authentication, repository scope and push access, and performs unchanged default-branch dry-run pushes to both repositories. It does not exercise pull-request creation; that permission is inferred from scope and access. A successful dry-run does not prove a future changed commit will pass branch protection or other server-side rules. This is a live credential/network check, not a local test; do not dispatch it without authorization.
 
 ## Side effects and credentials
