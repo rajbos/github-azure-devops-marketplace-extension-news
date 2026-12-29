@@ -244,6 +244,8 @@ namespace GitHubActionsNews
             // about 5 seconds per action, which exceeds the 6-hour job limit for the largest queries
             await GitHubApiClient.PrefetchLatestVersionsAsync(existingActionsByUrl.Values.Select(item => item.RepoUrl));
 
+            var metrics = new ShardMetrics { Query = query };
+
             // check if query is a single letter, but is not a number
             if (query.Length == 1 && !int.TryParse(query, out var a))
             {
@@ -259,7 +261,9 @@ namespace GitHubActionsNews
                     {
                         Log.Message($"Loading latest states for all actions starting with [{twoLetterQuery}]");
                         var queriedGitHubMarketplaceUrl = $"{GitHubMarketplaceUrl}&query={twoLetterQuery}";
-                        actions.AddRange(await GetAllActionsAsync(queriedGitHubMarketplaceUrl, existingActionsByUrl, GitHubApiClient));
+                        var found = await GetAllActionsAsync(queriedGitHubMarketplaceUrl, existingActionsByUrl, GitHubApiClient);
+                        metrics.Searches[twoLetterQuery] = found.Count;
+                        actions.AddRange(found);
                     }
                 }
             }
@@ -268,8 +272,12 @@ namespace GitHubActionsNews
                 Log.Message($"Loading latest states for all actions starting with [{query}]");
 
                 var queriedGitHubMarketplaceUrl = $"{GitHubMarketplaceUrl}&query={query}";
-                actions.AddRange(await GetAllActionsAsync(queriedGitHubMarketplaceUrl, existingActionsByUrl, GitHubApiClient));
+                var found = await GetAllActionsAsync(queriedGitHubMarketplaceUrl, existingActionsByUrl, GitHubApiClient);
+                metrics.Searches[query] = found.Count;
+                actions.AddRange(found);
             }
+
+            metrics.Save(Environment.GetEnvironmentVariable(ShardMetrics.DirectoryVariable));
 
             if (actions.Count == 0 && 1 == 3) // this is a temporary fix to avoid an exception when running with the new UI refresh
             {
@@ -435,10 +443,6 @@ namespace GitHubActionsNews
                 var emptyRepoUrl = actionList.Where(x => String.IsNullOrEmpty(x.RepoUrl)).Count();
 
                 Log.Message($"Found {actionList.Count} actions for search url [{searchUrl}] in {(DateTime.Now - started).TotalMinutes:N2} minutes, with [{emptyRepoUrl}] not filled repo urls", logsummary: true);
-                if (actionList.Count == 1000)
-                {
-                    Log.Message($"::error ::Found 1000 actions for searchurl [{searchUrl}], this is the maximum amount of actions that can be found on a single page, so time to split this search query into multiple queries", logsummary: true);
-                }
                 return actionList;
             }
             catch (Exception e)

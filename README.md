@@ -27,6 +27,13 @@ Each run posts at most 100 new or updated GitHub Actions, oldest changes first, 
 ### Version lookups for known actions
 The versions of actions that are already stored are looked up with batched GitHub GraphQL queries (100 repositories per query, 1 point each). Only new actions, and actions without a known repository or version, are read from their marketplace page, which takes about 5 seconds per action. When the GraphQL rate limit is reached, the run waits for the reset (65 minutes at most in total) before it falls back to the REST API and the marketplace pages.
 
+### Matrix size check
+The deploy workflow splits the marketplace search over a matrix of characters, and GitHub cancels a matrix job after 6 hours. After every deploy run on `main`, the **Check matrix size** workflow looks for matrix jobs that get close to that limit:
+- jobs that ran for 180 minutes or more
+- jobs with 4000 search results or more. These can be fast now, but at about 5 seconds per action they take more than 5 hours when the version lookups fall back to the marketplace pages
+
+It keeps one open issue up to date with these jobs and their largest searches, comments when a job is added, and closes the issue after a complete run without such jobs. To fix a reported job, split its value in the `character` matrix of `deploy.yml`. The limits are the default parameters of `.github/workflows/checkMatrixSize.ps1`. To check an earlier run, start the workflow manually with its run ID.
+
 ### GitHub App for API reads
 The deploy workflow reads versions, release notes, commits and READMEs of public repositories with a token of a GitHub App, instead of the `GITHUB_TOKEN`. All workflows in a repository share the rate limit of the `GITHUB_TOKEN`, so a deploy run could make the checks on pull requests fail.
 
