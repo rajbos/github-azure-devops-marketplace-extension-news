@@ -1,6 +1,8 @@
 Param(
     [Parameter(Mandatory = $true)]
-    [string]$filePath
+    [string]$filePath,
+    # where to store the number of generated and failed AI summaries, for checkSummaries.ps1
+    [string]$summaryMetricsPath
 )
 
 # load the dependents functions
@@ -205,6 +207,11 @@ function GetReadmeContent {
     catch {
         Write-Warning "Error getting README for repo [$repo] and owner [$owner]"
         Write-Warning "$_"
+        $statusCode = [int]$_.Exception.Response.StatusCode
+        # a repository without a README has nothing to summarize, every other error is a failure
+        if ($statusCode -ne 404) {
+            $script:summaryFailure = if ($statusCode) { "Could not read the README: HTTP $statusCode" } else { "Could not read the README: $($_.Exception.Message)" }
+        }
         return ""
     }
 }
@@ -280,6 +287,7 @@ function CallOllama {
         else {
             Write-Warning "Failed to generate action summary after $maxAttempts attempts"
             Write-Warning "Error: $errorMessage"
+            $script:summaryFailure = "Ollama: $errorMessage"
             return $null
         }
     }
@@ -298,6 +306,7 @@ function GetActionSummary {
         $promptTemplate = LoadPromptTemplate
         if (-not $promptTemplate) {
             Write-Warning "Cannot generate action summary without prompt template"
+            $script:summaryFailure = "Could not load the prompt template"
             return $null
         }
 
@@ -319,8 +328,44 @@ function GetActionSummary {
     }
     catch {
         Write-Warning "Error generating action summary for repo [$repo] and owner [$owner]: $_"
+        $script:summaryFailure = "$($_.Exception.Message)"
         return $null
     }
+}
+
+function WriteSummaryReport {
+    Param (
+        [object[]] $results = @(),
+        [string] $metricsPath
+    )
+
+    $generated = @($results | Where-Object Status -eq 'generated').Count
+    $noReadme = @($results | Where-Object Status -eq 'no-readme').Count
+    $failures = @($results | Where-Object Status -eq 'failed')
+    Write-Host "AI summaries: [$generated] generated, [$($failures.Count)] failed, [$noReadme] without a README"
+
+    if ($metricsPath) {
+        @{
+            generated = $generated
+            noReadme  = $noReadme
+            failures  = @($failures | Select-Object Repo, Reason)
+        } | ConvertTo-Json -Depth 3 | Set-Content -Path $metricsPath
+    }
+
+    $summaryFile = $env:GITHUB_STEP_SUMMARY
+    if (-not $summaryFile) { return }
+
+    $lines = @("## AI summaries", "", "- Generated: $generated", "- Failed: $($failures.Count)", "- No README to summarize: $noReadme", "")
+    if ($failures.Count -gt 0) {
+        $lines += @("> [!WARNING]", "> $($failures.Count) of the $($generated + $failures.Count) AI summaries failed, these posts have no summary.", "")
+        $lines += @("| Repository | Reason |", "| --- | --- |")
+        foreach ($failure in $failures) {
+            $reason = ($failure.Reason -replace '\s+', ' ').Replace('|', '\|')
+            $lines += "| $($failure.Repo) | $reason |"
+        }
+        $lines += ""
+    }
+    Add-Content -Path $summaryFile -Value $lines
 }
 
 function CreateBlogPost {
@@ -348,7 +393,10 @@ function CreateBlogPost {
 
     # Get action summary using GitHub Models
     Write-Host "Attempting to generate action summary for [$owner/$repo]..."
+    $script:summaryFailure = $null
     $actionSummary = GetActionSummary -repo $repo -owner $owner
+    $summaryStatus = if ($actionSummary) { 'generated' } elseif ($script:summaryFailure) { 'failed' } else { 'no-readme' }
+    $script:summaryResults += [PSCustomObject]@{ Repo = "$owner/$repo"; Status = $summaryStatus; Reason = $script:summaryFailure }
     if ($actionSummary) {
         Write-Host "Successfully generated action summary for [$owner/$repo]"
     }
@@ -515,6 +563,7 @@ PushNews -ValidateAccess
 #   }
 $counter = 0
 $processed = 0
+$summaryResults = @()
 foreach ($update in $updates) {
     # create the file name
     try {
@@ -534,6 +583,8 @@ foreach ($update in $updates) {
 
 # show what we did
 Write-Host "Created [$counter] blog posts"
+# report before the push, so the failures are also visible when the push fails
+WriteSummaryReport -results $summaryResults -metricsPath $summaryMetricsPath
 
 # use git porcelain to check if there are any changes
 $changes = git status --porcelain

@@ -262,4 +262,13 @@ jobs:
           ls
 
           $filePath = Resolve-Path "..\..\ArtifactFolder\Actions-Updated-Overview.json"
-          .\createBlogPostsFromUpdates.ps1 -filePath $filePath
+          .\createBlogPostsFromUpdates.ps1 -filePath $filePath -summaryMetricsPath "$env:RUNNER_TEMP/summary-metrics.json"
+
+      # used by the "Check AI summaries" workflow
+      - name: Upload the AI summary results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/summary-metrics.json
+          name: summary-metrics
+          if-no-files-found: ignore

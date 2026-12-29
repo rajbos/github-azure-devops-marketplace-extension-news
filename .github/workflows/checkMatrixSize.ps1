@@ -14,17 +14,7 @@ $ErrorActionPreference = 'Stop'
 $jobPattern = '^GatherCharacter \((.+)\)$'
 $issueTitle = 'Matrix jobs of the deploy workflow are close to the job limit'
 
-function Invoke-GitHubApi($path, $method = 'GET', $body) {
-    if ($body) {
-        $response = $body | ConvertTo-Json -Depth 5 | gh api --method $method $path --input -
-    }
-    else {
-        $response = gh api --method $method $path
-    }
-    if ($LASTEXITCODE -ne 0) { throw "GitHub API call failed: $method $path" }
-    # return the items of an array one by one
-    ($response | Out-String | ConvertFrom-Json) | ForEach-Object { $_ }
-}
+. $PSScriptRoot/githubApi.ps1
 
 # the results per matrix job, a cancelled job may not have them
 $metrics = @{}
