@@ -95,6 +95,39 @@ function PushNews {
     }
 }
 
+# Creating the posts can take hours. When another deploy run pushed its posts in the meantime, the push is
+# rejected, so put the new posts on top of those and try again.
+function PushNewsWithRetry {
+    Param([int]$maxAttempts = 5)
+
+    for ($attempt = 1; $true; $attempt++) {
+        try {
+            PushNews
+            return
+        }
+        catch {
+            $pushError = $_
+            if ($attempt -ge $maxAttempts) { throw $pushError }
+
+            # the news repository is public, so this needs no credentials
+            $fetchOutput = git fetch origin 2>&1
+            if ($LASTEXITCODE -ne 0) { throw $pushError }
+            $newCommits = git rev-list --count 'HEAD..@{upstream}'
+            # without new commits the push failed for another reason, like the credentials: trying again does not help
+            if ($LASTEXITCODE -ne 0 -or [int]$newCommits -eq 0) { throw $pushError }
+
+            Write-Host "Push attempt [$attempt/$maxAttempts] failed: the news repository has [$newCommits] new commits, rebasing the blog posts"
+            # both runs can have created the same post: "theirs" is the commit that is being rebased, so this run
+            $rebaseOutput = git rebase -X theirs '@{upstream}' 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                $rebaseExitCode = $LASTEXITCODE
+                $abortOutput = git rebase --abort 2>&1
+                throw "Failed to rebase the blog posts on the new commits in the news repository. Git exit code: $rebaseExitCode."
+            }
+        }
+    }
+}
+
 function GetBasicAuthenticationHeader() {
     Param (
         $access_token = $env:GITHUB_TOKEN
@@ -553,7 +586,7 @@ if ($changes) {
         throw "Failed to commit blog posts. Git exit code: $LASTEXITCODE."
     }
     Write-Host $commitOutput
-    PushNews
+    PushNewsWithRetry
     
     # Parse the commit output to extract created blog post files
     $blogPostLinks = @()

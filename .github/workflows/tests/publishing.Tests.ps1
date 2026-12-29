@@ -16,6 +16,11 @@ $pushFunction = $ast.Find({
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'PushNews'
 }, $true)
 . ([scriptblock]::Create($pushFunction.Extent.Text))
+$retryFunction = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'PushNewsWithRetry'
+}, $true)
+. ([scriptblock]::Create($retryFunction.Extent.Text))
 
 # Run the real loop with stubs: progress must reach the total, also when a post fails.
 $updatesLoop = $ast.Find({
@@ -142,6 +147,44 @@ try {
     Assert ($persistedConfig -notmatch 'extraheader|synthetic-publishing-credential|AUTHORIZATION') 'Authentication was persisted in Git configuration.'
     & $gitExecutable --git-dir (Join-Path $tempDirectory 'remote.git') rev-parse --verify refs/heads/publishing-regression | Out-Null
     Assert ($LASTEXITCODE -eq 0) 'Real Git push did not update the local remote.'
+
+    # Another run pushes first, with one post that this run creates as well.
+    & $gitExecutable fetch --quiet origin
+    & $gitExecutable branch --quiet --set-upstream-to=origin/publishing-regression
+    Assert ($LASTEXITCODE -eq 0) 'Could not set the upstream branch for the retry test.'
+    & $gitExecutable worktree add --quiet --detach (Join-Path $tempDirectory 'other') HEAD
+    foreach ($setting in @('user.name=test', 'user.email=test@example.test', 'commit.gpgsign=false')) {
+        & $gitExecutable config ($setting -split '=')[0] ($setting -split '=')[1]
+    }
+    foreach ($run in @('other', 'working')) {
+        Set-Location (Join-Path $tempDirectory $run)
+        Set-Content "retry-test-$run.md" $run
+        Set-Content 'retry-test-both.md' $run
+        & $gitExecutable add .
+        & $gitExecutable commit --quiet -m "posts of $run"
+        Assert ($LASTEXITCODE -eq 0) "Could not commit the posts of $run."
+        if ($run -eq 'other') { & $gitExecutable push --quiet origin HEAD:publishing-regression }
+        Assert ($LASTEXITCODE -eq 0) 'Could not push the competing commit.'
+    }
+    $failure = $null
+    try { PushNews } catch { $failure = $_ }
+    Assert ($null -ne $failure) 'The competing commit must cause a rejected push.'
+    $retryOutput = PushNewsWithRetry 6>&1 | Out-String
+    Assert ($retryOutput -match 'has \[1\] new commits' -and $retryOutput -match 'Successfully pushed') 'A rejected push must be retried after a rebase.'
+    Assert ($retryOutput -notmatch 'synthetic-publishing-credential') 'The retry leaked the credential.'
+    $remotePath = Join-Path $tempDirectory 'remote.git'
+    foreach ($post in @{ other = 'other'; working = 'working'; both = 'working' }.GetEnumerator()) {
+        $content = & $gitExecutable --git-dir $remotePath show "publishing-regression:retry-test-$($post.Key).md"
+        Assert ($content -eq $post.Value) "Post '$($post.Key)' is missing or wrong after the retry."
+    }
+    Assert ((Get-Content .git\config -Raw) -notmatch 'extraheader|synthetic-publishing-credential|AUTHORIZATION') 'The retry persisted authentication in Git configuration.'
+
+    # A failure without new commits, like invalid credentials, must not be retried.
+    $pushAttempts = @{ Count = 0 }
+    function PushNews { $pushAttempts.Count++; throw 'Synthetic push failure' }
+    $failure = $null
+    try { PushNewsWithRetry 6>$null } catch { $failure = $_ }
+    Assert ($pushAttempts.Count -eq 1 -and "$failure" -eq 'Synthetic push failure') 'A push that fails for another reason must stop with the original error.'
 
     $workflow = Get-Content (Join-Path $PSScriptRoot '..\deploy.yml') -Raw
     Assert ($workflow -match 'NEWS_PUBLISH_TOKEN: \$\{\{ secrets.PAT \}\}') 'Workflow must provide PAT through environment.'
