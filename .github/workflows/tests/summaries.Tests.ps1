@@ -4,6 +4,7 @@ $checkScript = Join-Path $PSScriptRoot '..' 'checkSummaries.ps1'
 $tempDirectory = Join-Path ([IO.Path]::GetTempPath()) "summaries-test-$([guid]::NewGuid())"
 $metricsPath = Join-Path $tempDirectory 'summary-metrics.json'
 $originalSummary = $env:GITHUB_STEP_SUMMARY
+$originalLocation = Get-Location
 $mock = @{}
 
 function Assert($condition, $message) {
@@ -12,7 +13,7 @@ function Assert($condition, $message) {
 
 # load only the functions of the publishing script, running it would create and push posts
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..' 'createBlogPostsFromUpdates.ps1'), [ref]$null, [ref]$null)
-foreach ($name in 'GetReleaseBody', 'GetCommitsForTag', 'GetReadmeContent', 'GetUpdateSources', 'GetActionSummary', 'CallOllama', 'WriteSummaryReport') {
+foreach ($name in 'GetReleaseBody', 'GetCommitsForTag', 'GetReadmeContent', 'GetUpdateSources', 'GetActionSummary', 'CallOllama', 'WriteSummaryReport', 'WriteFailedPostsReport', 'CreateBlogPost', 'GetContent', 'SanitizeContent') {
     $function = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }.GetNewClosure(), $true)
     . ([scriptblock]::Create($function.Extent.Text))
 }
@@ -86,7 +87,32 @@ try {
     Assert ($stepSummary.Contains('1 of the 2 AI summaries failed')) 'The step summary must show the number of failures.'
     Assert ($stepSummary.Contains('| o/bad | HTTP 401 \| Bad |')) 'The step summary must list the failure on one table row.'
     Assert (-not $stepSummary.Contains('o/good')) 'The step summary must list only failures.'
+    Assert (-not $stepSummary.Contains('Failed blog posts')) 'Failed posts must only be shown when there are any.'
+    WriteFailedPostsReport
+    Assert ((Get-Content $env:GITHUB_STEP_SUMMARY -Raw) -eq $stepSummary) 'A run without failed posts must not report them.'
+    WriteFailedPostsReport -failedPosts @([pscustomobject]@{ Url = 'https://example.test/bad'; Version = 'v1'; Reason = "Broken |`npost" })
+    Assert ((Get-Content $env:GITHUB_STEP_SUMMARY -Raw).Contains('| https://example.test/bad | v1 | Broken \| post |')) 'A failed post must be listed on one table row.'
     $env:GITHUB_STEP_SUMMARY = ''
+
+    # create real posts in the temp directory
+    Set-Location $tempDirectory
+    function GetDependentsForRepo { $mock.dependents }
+    $mock.ollamaFails = $false
+    $summaryResults = @()
+    $update = [pscustomobject]@{ Title = 'Test'; Url = 'https://example.test/a'; Publisher = 'o'; Version = 'v1'; RepoUrl = 'https://github.com/o/repo' }
+    $source = [pscustomobject]@{ Owner = 'o'; Repo = 'repo'; ReleaseBody = 'notes'; Readme = 'readme'; ReadmeFailure = $null; Error = $null }
+    foreach ($dependents in '', '12') {
+        $mock.dependents = $dependents
+        CreateBlogPost -update $update -source $source 6>$null
+        $post = Get-ChildItem content -Recurse -File | Get-Content -Raw
+        Assert ($post.Contains("dependentsNumber: ""$dependents""") -and $post.Contains('Version updated for')) "A post with dependents number '$dependents' must be created."
+        Assert ($post.Contains('is used across all versions by') -eq ($dependents -ne '')) 'The number of dependents must only be mentioned when it is known.'
+        Remove-Item content -Recurse
+    }
+    $update.Title = ''
+    $failure = $null
+    try { CreateBlogPost -update $update -source $source 6>$null } catch { $failure = $_ }
+    Assert ($failure -and -not (Test-Path content)) 'A failed post must not leave an empty file.'
 
     Invoke-Check @($failed, $failed, $noReadme)
     Assert ($mock.writes.Count -eq 1 -and $mock.writes[0].Path -eq 'repos/owner/repo/issues') 'A run without any summary must create one issue.'
@@ -113,5 +139,6 @@ try {
 }
 finally {
     $env:GITHUB_STEP_SUMMARY = $originalSummary
+    Set-Location $originalLocation
     if (Test-Path $tempDirectory) { Remove-Item -LiteralPath $tempDirectory -Recurse -Force }
 }

@@ -400,6 +400,24 @@ function WriteSummaryReport {
     Add-Content -Path $summaryFile -Value $lines
 }
 
+function WriteFailedPostsReport {
+    Param (
+        [object[]] $failedPosts = @()
+    )
+
+    $summaryFile = $env:GITHUB_STEP_SUMMARY
+    if (-not $summaryFile -or $failedPosts.Count -eq 0) { return }
+
+    $lines = @("## Failed blog posts", "", "> [!WARNING]", "> $($failedPosts.Count) blog posts could not be created, this news is not published.", "")
+    $lines += @("| Action | Version | Reason |", "| --- | --- | --- |")
+    foreach ($post in $failedPosts) {
+        $cells = @($post.Url, $post.Version, $post.Reason) | ForEach-Object { ("$_" -replace '\s+', ' ').Replace('|', '\|') }
+        $lines += "| $($cells -join ' | ') |"
+    }
+    $lines += ""
+    Add-Content -Path $summaryFile -Value $lines
+}
+
 # Reads everything that needs the GitHub App token. That token expires after an hour and generating the
 # summaries takes longer, so this has to be done for all updates before the first summary.
 function GetUpdateSources {
@@ -482,10 +500,10 @@ function CreateBlogPost {
     # create the file in the following folder 'content/posts/yyyy/MM'
     $filePath = "content/posts/$($date)/$($fileName)"
     Write-Host("This is the value of filePath [$filePath]")
+    # get the content to write into the file, before creating it: a failure must not leave an empty post behind
+    $content = GetContent -update $update -dependentsNumber "$dependentsNumber" -releaseBody $releaseBody -actionSummary $actionSummary
     # create the file
     New-Item -Path $filePath -ItemType File -Force | Out-Null
-    # get the content to write into the file
-    $content = GetContent -update $update -dependentsNumber "$dependentsNumber" -releaseBody $releaseBody -actionSummary $actionSummary
     # write the content into the file
     Set-Content -Path $filePath -Value $content
 }
@@ -527,7 +545,9 @@ function GetContent {
     Param (
         [Parameter(Mandatory = $true)]
         [PSCustomObject]$update,
+        # empty when the dependents page shows no number
         [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
         [string]$dependentsNumber,
         [Parameter(Mandatory = $false)]
         [string]$releaseBody,
@@ -636,6 +656,7 @@ Write-Host "Finished reading the release notes and READMEs"
 $counter = 0
 $processed = 0
 $summaryResults = @()
+$failedPosts = @()
 foreach ($update in $updates) {
     # create the file name
     try {
@@ -647,6 +668,7 @@ foreach ($update in $updates) {
     catch {
         Write-Host "Error creating blog post for update [$update]"
         Write-Host "$_"
+        $failedPosts += [PSCustomObject]@{ Url = $update.Url; Version = $update.Version; Reason = "$_" }
     }
     # count failures as well, so the progress always reaches the total
     $processed++
@@ -656,6 +678,7 @@ foreach ($update in $updates) {
 # show what we did
 Write-Host "Created [$counter] blog posts"
 # report before the push, so the failures are also visible when the push fails
+WriteFailedPostsReport -failedPosts $failedPosts
 WriteSummaryReport -results $summaryResults -metricsPath $summaryMetricsPath
 
 # use git porcelain to check if there are any changes

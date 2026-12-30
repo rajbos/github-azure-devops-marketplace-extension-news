@@ -40,12 +40,15 @@ $progressOutput = & {
     $totalUpdates = $updates.Count
     $counter = 0
     $processed = 0
+    $failedPosts = @()
     . ([scriptblock]::Create($updatesLoop.Extent.Text))
+    Write-Host "Failed posts: $($failedPosts.Count) $($failedPosts.Reason)"
 } 6>&1 | Out-String
 foreach ($step in 1..3) {
     Assert ($progressOutput.Contains("Progress: processed [$step/3] blog posts")) "Progress for post $step of 3 is missing."
 }
 Assert ($progressOutput.Contains('Creating last with source 3')) 'Every post must get its own release notes and README, also after a failed post.'
+Assert ($progressOutput.Contains('Failed posts: 1 Synthetic failure')) 'A failed post must be kept for the step summary.'
 
 # Only synthetic credentials are used, and no network requests are made.
 $settingsNames = @(
