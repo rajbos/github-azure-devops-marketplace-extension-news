@@ -37,6 +37,8 @@ It keeps one open issue up to date with these jobs and their largest searches, c
 ### AI summary check
 The `PostNews` job adds an AI summary to every post, and still creates the post when that fails. The step summary of the job shows how many summaries were generated and failed, with the reason per repository. A repository without a README is counted separately, not as a failure. Posts that could not be created at all are listed in the step summary as well.
 
+The number of dependents is read from the dependents page of the repository. When that fails, the post shows a `?`, and the log and the step summary show what was on the page, to improve the detection in `.github/workflows/dependents.ps1`.
+
 When all summaries of a run failed, the **Check AI summaries** workflow creates an issue with the reasons. It comments on that issue for every next run in which all summaries fail, and closes it after a run that generates summaries again.
 
 ### GitHub App for API reads

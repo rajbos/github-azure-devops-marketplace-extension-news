@@ -13,9 +13,18 @@ function Assert($condition, $message) {
 
 # load only the functions of the publishing script, running it would create and push posts
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..' 'createBlogPostsFromUpdates.ps1'), [ref]$null, [ref]$null)
-foreach ($name in 'GetReleaseBody', 'GetCommitsForTag', 'GetReadmeContent', 'GetUpdateSources', 'GetActionSummary', 'CallOllama', 'WriteSummaryReport', 'WriteFailedPostsReport', 'CreateBlogPost', 'GetContent', 'SanitizeContent') {
+foreach ($name in 'GetReleaseBody', 'GetCommitsForTag', 'GetReadmeContent', 'GetUpdateSources', 'GetActionSummary', 'CallOllama', 'WriteSummaryReport', 'WriteFailedPostsReport', 'WriteUnknownDependentsReport', 'CreateBlogPost', 'GetContent', 'SanitizeContent') {
     $function = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }.GetNewClosure(), $true)
     . ([scriptblock]::Create($function.Extent.Text))
+}
+. (Join-Path $PSScriptRoot '..' 'dependents.ps1')
+function Invoke-WebRequest {
+    if ($mock.pageFails) { throw 'Synthetic HTTP 429' }
+    [pscustomobject]@{ StatusCode = 200; Content = $mock.page }
+}
+# the parts of a dependents page that matter: the description has no number, the link has
+function New-Page($count) {
+    "<title>Dependents</title><p role=""status"">`nRepositories`nthat depend on <strong>o/repo</strong></p><a class=""btn-link"">`n<svg></svg>`n$count`n</a>"
 }
 function LoadPromptTemplate { 'Summarize {README_CONTENT}' }
 function Start-Sleep { }
@@ -96,19 +105,35 @@ try {
 
     # create real posts in the temp directory
     Set-Location $tempDirectory
-    function GetDependentsForRepo { $mock.dependents }
     $mock.ollamaFails = $false
     $summaryResults = @()
     $update = [pscustomobject]@{ Title = 'Test'; Url = 'https://example.test/a'; Publisher = 'o'; Version = 'v1'; RepoUrl = 'https://github.com/o/repo' }
     $source = [pscustomobject]@{ Owner = 'o'; Repo = 'repo'; ReleaseBody = 'notes'; Readme = 'readme'; ReadmeFailure = $null; Error = $null }
-    foreach ($dependents in '', '12') {
-        $mock.dependents = $dependents
-        CreateBlogPost -update $update -source $source 6>$null
+    $unknownDependents = @()
+    $cases = @(
+        @{ Page = New-Page "16,169,802`n  Repositories"; Number = '16,169,802'; Text = 'by **16,169,802** repositories.' }
+        @{ Page = New-Page "1`n  Repository"; Number = '1'; Text = 'by **1** repository.' }
+        @{ Page = New-Page "Many`n  Repositories"; Number = '?'; Text = 'by **?** repositories.' }
+        @{ PageFails = $true; Number = '?'; Text = 'by **?** repositories.' }
+    )
+    foreach ($case in $cases) {
+        $mock.page = $case.Page
+        $mock.pageFails = $case.PageFails
+        CreateBlogPost -update $update -source $source 3>$null 6>$null
         $post = Get-ChildItem content -Recurse -File | Get-Content -Raw
-        Assert ($post.Contains("dependentsNumber: ""$dependents""") -and $post.Contains('Version updated for')) "A post with dependents number '$dependents' must be created."
-        Assert ($post.Contains('is used across all versions by') -eq ($dependents -ne '')) 'The number of dependents must only be mentioned when it is known.'
+        Assert ($post.Contains("dependentsNumber: ""$($case.Number)""") -and $post.Contains($case.Text)) "The post must show '$($case.Number)' as the number of dependents."
         Remove-Item content -Recurse
     }
+    Assert ($unknownDependents.Count -eq 2) 'Only the unknown numbers must be reported.'
+    Assert ($unknownDependents[0].Reason -match "HTTP 200, title 'Dependents'" -and $unknownDependents[0].Reason -match 'Many Repositories') "The reason must show what the page says: $($unknownDependents[0].Reason)"
+    Assert ($unknownDependents[1].Reason -eq 'Could not load the page: Synthetic HTTP 429') 'The reason must show why the page could not be loaded.'
+    $env:GITHUB_STEP_SUMMARY = Join-Path $tempDirectory 'dependents.md'
+    WriteUnknownDependentsReport
+    Assert (-not (Test-Path $env:GITHUB_STEP_SUMMARY)) 'A run that knows all numbers must not report them.'
+    WriteUnknownDependentsReport -unknownDependents $unknownDependents
+    $dependentsSummary = Get-Content $env:GITHUB_STEP_SUMMARY -Raw
+    Assert ($dependentsSummary.Contains('| [o/repo](https://github.com/o/repo/network/dependents) | Could not load the page: Synthetic HTTP 429 |')) 'The step summary must link the page and show the reason.'
+    $env:GITHUB_STEP_SUMMARY = ''
     $update.Title = ''
     $failure = $null
     try { CreateBlogPost -update $update -source $source 6>$null } catch { $failure = $_ }

@@ -418,6 +418,24 @@ function WriteFailedPostsReport {
     Add-Content -Path $summaryFile -Value $lines
 }
 
+function WriteUnknownDependentsReport {
+    Param (
+        [object[]] $unknownDependents = @()
+    )
+
+    $summaryFile = $env:GITHUB_STEP_SUMMARY
+    if (-not $summaryFile -or $unknownDependents.Count -eq 0) { return }
+
+    $lines = @("## Unknown number of dependents", "", "The posts of these $($unknownDependents.Count) actions show a ``?``. Use the reason to improve the detection in ``dependents.ps1``.", "")
+    $lines += @("| Repository | Reason |", "| --- | --- |")
+    foreach ($item in $unknownDependents) {
+        $reason = ("$($item.Reason)" -replace '\s+', ' ').Replace('|', '\|').Replace('<', '&lt;')
+        $lines += "| [$($item.Repo)](https://github.com/$($item.Repo)/network/dependents) | $reason |"
+    }
+    $lines += ""
+    Add-Content -Path $summaryFile -Value $lines
+}
+
 # Reads everything that needs the GitHub App token. That token expires after an hour and generating the
 # summaries takes longer, so this has to be done for all updates before the first summary.
 function GetUpdateSources {
@@ -474,6 +492,9 @@ function CreateBlogPost {
     $repo = $source.Repo
     Write-Host "Found repo [$repo] and owner [$owner] for update [$update]"
     $dependentsNumber = GetDependentsForRepo -repo $repo -owner $owner
+    if ($dependentsNumber -eq "?") {
+        $script:unknownDependents += [PSCustomObject]@{ Repo = "$owner/$repo"; Reason = $script:dependentsFailure }
+    }
 
     $releaseBody = $source.ReleaseBody
 
@@ -545,9 +566,7 @@ function GetContent {
     Param (
         [Parameter(Mandatory = $true)]
         [PSCustomObject]$update,
-        # empty when the dependents page shows no number
         [Parameter(Mandatory = $true)]
-        [AllowEmptyString()]
         [string]$dependentsNumber,
         [Parameter(Mandatory = $false)]
         [string]$releaseBody,
@@ -599,7 +618,7 @@ function GetContent {
     }
     if ("" -ne $dependentsNumber) {
         $content += ""
-        $content += "- This action is used across all versions by **$dependentsNumber** repositories."
+        $content += "- This action is used across all versions by **$dependentsNumber** $($dependentsNumber -eq "1" ? "repository" : "repositories")."
     }
     if ($update.ActionType) {
         $content += ""
@@ -657,6 +676,7 @@ $counter = 0
 $processed = 0
 $summaryResults = @()
 $failedPosts = @()
+$unknownDependents = @()
 foreach ($update in $updates) {
     # create the file name
     try {
@@ -679,6 +699,7 @@ foreach ($update in $updates) {
 Write-Host "Created [$counter] blog posts"
 # report before the push, so the failures are also visible when the push fails
 WriteFailedPostsReport -failedPosts $failedPosts
+WriteUnknownDependentsReport -unknownDependents $unknownDependents
 WriteSummaryReport -results $summaryResults -metricsPath $summaryMetricsPath
 
 # use git porcelain to check if there are any changes
