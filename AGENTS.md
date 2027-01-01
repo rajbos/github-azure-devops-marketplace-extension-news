@@ -59,6 +59,12 @@ For changes to the AI summary reporting (`checkSummaries.ps1`, or the summary fu
 pwsh -NoProfile -File .\.github\workflows\tests\summaries.Tests.ps1
 ```
 
+For changes to the content of the posts (`GetContent` in `createBlogPostsFromUpdates.ps1`), run its regression checks. They parse the front matter with the `powershell-yaml` module (`Install-Module powershell-yaml -Scope CurrentUser`) and make no network requests. Write every text value in the front matter with `ConvertToYamlString`:
+
+```powershell
+pwsh -NoProfile -File .\.github\workflows\tests\frontMatter.Tests.ps1
+```
+
 The manually dispatched **Check repository PAT** workflow checks the stored classic PAT's authentication, repository scope and push access, and performs unchanged default-branch dry-run pushes to both repositories. It does not exercise pull-request creation; that permission is inferred from scope and access. A successful dry-run does not prove a future changed commit will pass branch protection or other server-side rules. This is a live credential/network check, not a local test; do not dispatch it without authorization.
 
 ## Side effects and credentials
