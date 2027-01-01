@@ -31,6 +31,11 @@ jobs:
     - name: Test the AI summary check without network access
       shell: pwsh
       run: ./.github/workflows/tests/summaries.Tests.ps1
+    - name: Test the front matter of the posts with a YAML parser
+      shell: pwsh
+      run: |
+        Install-Module powershell-yaml -RequiredVersion 0.4.12 -Scope CurrentUser -Force
+        ./.github/workflows/tests/frontMatter.Tests.ps1
 
   ci-build:
     runs-on: ubuntu-latest

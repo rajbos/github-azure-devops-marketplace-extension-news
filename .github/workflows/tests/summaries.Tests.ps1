@@ -13,7 +13,7 @@ function Assert($condition, $message) {
 
 # load only the functions of the publishing script, running it would create and push posts
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..' 'createBlogPostsFromUpdates.ps1'), [ref]$null, [ref]$null)
-foreach ($name in 'GetReleaseBody', 'GetCommitsForTag', 'GetReadmeContent', 'GetUpdateSources', 'GetActionSummary', 'CallOllama', 'WriteSummaryReport', 'WriteFailedPostsReport', 'WriteUnknownDependentsReport', 'CreateBlogPost', 'GetContent', 'SanitizeContent') {
+foreach ($name in 'GetReleaseBody', 'GetCommitsForTag', 'GetReadmeContent', 'GetUpdateSources', 'GetActionSummary', 'CallOllama', 'WriteSummaryReport', 'WriteFailedPostsReport', 'WriteUnknownDependentsReport', 'CreateBlogPost', 'GetContent', 'ConvertToYamlString') {
     $function = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }.GetNewClosure(), $true)
     . ([scriptblock]::Create($function.Extent.Text))
 }

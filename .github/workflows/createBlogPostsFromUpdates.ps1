@@ -529,13 +529,15 @@ function CreateBlogPost {
     Set-Content -Path $filePath -Value $content
 }
 
-function SanitizeContent {
+# Write a value as a double quoted YAML string, so any text is valid in the front matter. A JSON string is also a valid
+# YAML string, except for some control characters that JSON leaves as they are and YAML does not allow.
+function ConvertToYamlString {
     Param (
-        [Parameter(Mandatory = $true)]
-        [string]$content
+        [string]$value
     )
 
-    return $content.Replace(":", "").Replace("@", "").Replace("""", "").Replace("'", "")
+    $json = ConvertTo-Json -InputObject $value -Compress
+    return [regex]::Replace($json, '[\x7F-\x9F\uFEFF\uFFFE\uFFFF]', { param($match) '\u{0:x4}' -f [int][char]$match.Value })
 }
 
 function ConvertToSlug {
@@ -550,8 +552,8 @@ function ConvertToSlug {
     # Replace spaces and common separators with hyphens
     $slug = $slug -replace '[\s_]+', '-'
     
-    # Remove special characters, keeping only alphanumeric and hyphens
-    $slug = $slug -replace '[^a-z0-9\-]', ''
+    # Remove special characters, keeping only alphanumeric, hyphens and the @ that Hugo also keeps
+    $slug = $slug -replace '[^a-z0-9@\-]', ''
     
     # Remove multiple consecutive hyphens
     $slug = $slug -replace '\-{2,}', '-'
@@ -574,6 +576,11 @@ function GetContent {
         [string]$actionSummary
     )
 
+    # the site needs a title for the page and its URL: report the post as failed instead of publishing it without one
+    if ([string]::IsNullOrWhiteSpace($update.Title)) {
+        throw "The title is empty"
+    }
+
     # write the content as a multiline array
     if ($dependentsNumber -eq "?") {
         $dependentsNumberString = "?"
@@ -583,26 +590,25 @@ function GetContent {
     }
     $content = @(
         "---"
-        "title: $(SanitizeContent $update.Title)"
+        "title: $(ConvertToYamlString $update.Title)"
         "date: $(Get-Date -Format "yyyy-MM-dd HH:mm:ss +00:00")"
         "tags:"
-        "  - $($update.Publisher)"
+        "  - $(ConvertToYamlString $update.Publisher)"
         "  - GitHub Actions"
         "draft: false"
-        "repo: $($update.RepoUrl)"
-        "marketplace: $($update.Url)"
-        "version: $(SanitizeContent $update.Version)"
-        "dependentsNumber: ""$dependentsNumberString"""
+        "repo: $(ConvertToYamlString $update.RepoUrl)"
+        "marketplace: $(ConvertToYamlString $update.Url)"
+        "version: $(ConvertToYamlString $update.Version)"
+        "dependentsNumber: $(ConvertToYamlString $dependentsNumberString)"
     )
     if ($update.ActionType) {
-        $content += "actionType: $(SanitizeContent $update.ActionType)"
+        $content += "actionType: $(ConvertToYamlString $update.ActionType)"
     }
     if ($update.NodeVersion) {
-        $content += "nodeVersion: $(SanitizeContent $update.NodeVersion)"
+        $content += "nodeVersion: $(ConvertToYamlString $update.NodeVersion)"
     }
     if ($actionSummary -and $actionSummary -ne "") {
-        $content += "actionSummary: |"
-        $content += "  $($actionSummary.Replace("`n", "`n  "))"
+        $content += "actionSummary: $(ConvertToYamlString $actionSummary)"
     }
     $content += "---"
     $content += ""
@@ -742,11 +748,9 @@ if ($changes) {
                 if (Test-Path $filePath) {
                     try {
                         $fileContent = Get-Content -Path $filePath -Raw
-                        # Extract title from front matter (format: "title: Title Text")
-                        if ($fileContent -match '(?m)^title:\s*(.+)$') {
-                            $title = $matches[1].Trim()
-                            # Remove any surrounding quotes that might be in the title
-                            $title = $title.Trim('"', "'")
+                        # Extract title from front matter (format: title: "Title Text", see ConvertToYamlString)
+                        if ($fileContent -match '(?m)^title:\s*(".*")\s*$') {
+                            $title = [System.Text.Json.JsonDocument]::Parse($matches[1]).RootElement.GetString()
                             # Convert title to slug (same way Hugo does it)
                             $slug = ConvertToSlug -text $title
                         }
